@@ -1,18 +1,20 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { AuthHeroShell } from '../../components/AuthHeroShell';
+import { AuthBanner, AuthScaffold } from '../../components/auth';
+import { CollapsibleSection } from '../../components/CollapsibleSection';
 import { InputField } from '../../components/InputField';
 import { OtpInput } from '../../components/OtpInput';
+import { PasswordRequirements } from '../../components/PasswordRequirements';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { useApp } from '../../context/AppContext';
 import { OTP_RESEND_SECONDS } from '../../data/config';
 import { requestPasswordReset, submitPasswordReset } from '../../services/authApi';
-import { colors, fontFamilies, layout, radius, spacing, typography } from '../../theme';
+import { colors, fontFamilies, layout, spacing, typography } from '../../theme';
 import { formatCountdown, normalizeAuthError } from '../../utils/errorNormalization';
 import { maskEmail } from '../../utils/format';
-import { getPasswordRequirementChecks, validatePasswordPolicy } from '../../utils/validation';
+import { validatePasswordPolicy } from '../../utils/validation';
 
 type RecoveryCredentialMode = 'otp' | 'token';
 
@@ -35,6 +37,7 @@ export function ResetPasswordScreen() {
   const [resending, setResending] = useState(false);
   const [resentNotice, setResentNotice] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [passwordFocused, setPasswordFocused] = useState(false);
   const isSubmittingRef = useRef(false);
 
   useEffect(() => {
@@ -60,7 +63,6 @@ export function ResetPasswordScreen() {
     return () => clearTimeout(timer);
   }, [seconds]);
 
-  const passwordChecks = useMemo(() => getPasswordRequirementChecks(newPassword), [newPassword]);
   const confirmMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
   const hasValidCodeOrToken = credentialMode === 'otp'
     ? otp.length === 6
@@ -79,6 +81,7 @@ export function ResetPasswordScreen() {
       setSeconds(OTP_RESEND_SECONDS);
       setOtp('');
       setResentNotice(true);
+      showToast('success', 'Reset instructions sent.');
     } catch (err) {
       const normalized = normalizeAuthError(err, 'recovery');
       if (normalized.retryAfterSeconds) {
@@ -128,7 +131,7 @@ export function ResetPasswordScreen() {
   const masked = passwordResetEmail ? maskEmail(passwordResetEmail) : 'your email';
 
   return (
-    <AuthHeroShell
+    <AuthScaffold
       onBack={() => setAuthPhase('forgot_password')}
       backAccessibilityLabel="Back to forgot password"
       step={2}
@@ -136,8 +139,22 @@ export function ResetPasswordScreen() {
       icon="shield-checkmark-outline"
       titleLine1="Set a new"
       titleAccent="password"
-      subtitle={`If an account exists for ${masked}, enter the verification code or reset token from your email.`}
-      footer={(
+      subtitle={`Enter the code or token sent to ${masked}.`}
+      topSlot={(
+        <SegmentedControl
+          options={[
+            { key: 'otp' as const, label: '6-digit code' },
+            { key: 'token' as const, label: 'Reset token' },
+          ]}
+          value={credentialMode}
+          variant="hero"
+          onChange={(next) => {
+            setCredentialMode(next);
+            setError('');
+          }}
+        />
+      )}
+      stickyFooter={(
         <PrimaryButton
           title="Reset password"
           variant="lime"
@@ -149,25 +166,12 @@ export function ResetPasswordScreen() {
         />
       )}
     >
-      <SegmentedControl
-        options={[
-          { key: 'otp' as const, label: '6-digit code' },
-          { key: 'token' as const, label: 'Reset token' },
-        ]}
-        value={credentialMode}
-        variant="primary"
-        onChange={(next) => {
-          setCredentialMode(next);
-          setError('');
-        }}
-      />
-
-      {credentialMode === 'otp' ? (
+      <CollapsibleSection open={credentialMode === 'otp'} estimatedHeight={140}>
         <View style={styles.codeSection}>
-          <Text style={styles.codeLabel}>VERIFICATION CODE</Text>
+          <Text style={styles.codeLabel}>Verification code</Text>
           <OtpInput
             value={otp}
-            hasError={Boolean(error)}
+            hasError={Boolean(error) && credentialMode === 'otp'}
             onChange={(value) => {
               setOtp(value);
               if (error) setError('');
@@ -176,7 +180,8 @@ export function ResetPasswordScreen() {
           <View style={styles.resendRow}>
             {seconds > 0 ? (
               <Text style={styles.resendMuted}>
-                Resend in <Text style={styles.seconds}>{formatCountdown(seconds)}</Text>
+                Didn&apos;t get it? Resend in{' '}
+                <Text style={styles.seconds}>{formatCountdown(seconds)}</Text>
               </Text>
             ) : (
               <Pressable
@@ -192,7 +197,9 @@ export function ResetPasswordScreen() {
             {resentNotice ? <Text style={styles.codeSentTag}>Code sent</Text> : null}
           </View>
         </View>
-      ) : (
+      </CollapsibleSection>
+
+      <CollapsibleSection open={credentialMode === 'token'} estimatedHeight={88}>
         <InputField
           label="Reset token"
           value={resetToken}
@@ -202,7 +209,7 @@ export function ResetPasswordScreen() {
           autoCorrect={false}
           maxLength={128}
         />
-      )}
+      </CollapsibleSection>
 
       <InputField
         label="New password"
@@ -216,22 +223,19 @@ export function ResetPasswordScreen() {
         autoComplete="new-password"
         textContentType="newPassword"
         maxLength={128}
+        onFocus={() => setPasswordFocused(true)}
+        onBlur={() => setPasswordFocused(false)}
       />
 
-      <View style={styles.checklist} accessibilityLabel="Password requirements">
-        {passwordChecks.map((item) => (
-          <View key={item.id} style={styles.checkRow}>
-            <Ionicons
-              name={item.met ? 'checkmark-circle' : 'ellipse-outline'}
-              size={15}
-              color={item.met ? colors.income : colors.textTertiary}
-            />
-            <Text style={[styles.checkLabel, item.met && styles.checkLabelMet]}>
-              {item.label}
-            </Text>
-          </View>
-        ))}
+      <View style={styles.secureHint}>
+        <Ionicons name="lock-closed-outline" size={12} color={colors.textSecondary} />
+        <Text style={styles.secureHintText}>Choose a strong, unique password</Text>
       </View>
+
+      <PasswordRequirements
+        password={newPassword}
+        visible={passwordFocused || newPassword.length > 0}
+      />
 
       <InputField
         label="Confirm new password"
@@ -250,12 +254,14 @@ export function ResetPasswordScreen() {
       />
 
       {error ? (
-        <View style={styles.errorBox} accessibilityRole="alert">
-          <Ionicons name="alert-circle-outline" size={18} color={colors.expense} />
-          <Text style={styles.errorText}>{error}</Text>
-        </View>
+        <AuthBanner
+          kind="error"
+          message={error}
+          actionLabel="Retry"
+          onAction={() => void handleReset()}
+        />
       ) : null}
-    </AuthHeroShell>
+    </AuthScaffold>
   );
 }
 
@@ -264,11 +270,12 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   codeLabel: {
-    ...typography.eyebrow,
-    color: colors.textSecondary,
+    ...typography.captionMedium,
+    color: colors.accentDark,
+    fontFamily: fontFamilies.bold,
   },
   resendRow: {
-    minHeight: layout.headerButtonSize,
+    minHeight: layout.touchTarget - 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -284,7 +291,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   resendButton: {
-    minHeight: layout.headerButtonSize,
+    minHeight: layout.touchTarget - 8,
     justifyContent: 'center',
   },
   resendLink: {
@@ -298,41 +305,15 @@ const styles = StyleSheet.create({
     color: colors.income,
     fontFamily: fontFamilies.bold,
   },
-  checklist: {
-    backgroundColor: colors.surfaceMuted,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    padding: spacing.sm,
-    gap: spacing.xxs,
-  },
-  checkRow: {
+  secureHint: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
+    gap: spacing.xxs,
+    marginTop: -spacing.xxs,
   },
-  checkLabel: {
+  secureHintText: {
     ...typography.caption,
     color: colors.textSecondary,
-  },
-  checkLabelMet: {
-    color: colors.accentDark,
-    fontFamily: fontFamilies.semibold,
-  },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    backgroundColor: colors.dangerSoft,
-    borderWidth: 1,
-    borderColor: colors.dangerBorder,
-    borderRadius: radius.md,
-    padding: spacing.sm,
-  },
-  errorText: {
-    ...typography.caption,
-    color: colors.expense,
-    flex: 1,
   },
   ctaButton: {
     minHeight: layout.buttonHeight,

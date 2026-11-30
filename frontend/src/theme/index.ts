@@ -87,6 +87,12 @@ export const colors = {
   heroGlassSubtle: 'rgba(255, 255, 255, 0.06)',
   heroCardBg: '#F6F4EE',
   heroErrorAccent: '#FFB8AF',
+  // Focus ring (lime, 2px) — works on cream surfaces and dark hero chips
+  focusRing: '#C6F36B',
+  focusRingOnCream: '#146B45',
+  // Error that reads on cream and deep green
+  error: '#B93138',
+  errorOnDark: '#FFB8AF',
   // Disabled button on dark hero: >= 3:1 control boundary vs #0C3D2C, >= 4.5:1 label vs fill
   heroButtonDisabledBg: '#164534',
   heroButtonDisabledBorder: '#5E8A75',
@@ -95,6 +101,10 @@ export const colors = {
   disabledBg: '#E7ECE4',
   disabledBorder: '#7A867D',
   disabledText: '#535E56',
+  // Soft surface chrome for cream cards
+  surfaceInnerBorder: 'rgba(18, 22, 20, 0.06)',
+  stickyBarBg: 'rgba(12, 61, 44, 0.96)',
+  stickyBarBorder: 'rgba(246, 244, 238, 0.12)',
 } as const;
 
 export const spacing = {
@@ -109,21 +119,29 @@ export const spacing = {
 } as const;
 
 export const layout = {
-  screenMargin: 20,
+  screenMargin: 24,
   sectionGap: 24,
   cardPadding: 16,
   rowHeight: 64,
   stickyBarHeight: 52,
-  segmentHeight: 42,
+  segmentHeight: 44,
   rowDividerInset: 72,
   bottomFadeHeight: 16,
-  // Standardized form input height (56 dp) and corner radius (radius.lg = 18 dp)
+  // Standardized form input height (56 dp) and corner radius (radius.input = 16 dp)
   inputHeight: 56,
-  // Primary CTA standard height (56 dp). Compact header/banner pills use 44 dp (headerButtonSize) or 46 dp (PrimaryButton size="md").
+  // Primary CTA standard height (56 dp). Compact header/banner pills use 48 dp (headerButtonSize) or 46 dp (PrimaryButton size="md").
   buttonHeight: 56,
-  headerButtonSize: 44,
-  iconTileSize: 52,
+  headerButtonSize: 48,
+  iconTileSize: 48,
+  iconSize: 24,
+  iconStroke: 1.75,
+  otpBoxWidth: 44,
+  otpBoxHeight: 56,
+  // Keep gap tight so 6 equal boxes fit inside the cream card on SE-width devices.
+  otpBoxGap: 8,
+  touchTarget: 48,
   maxContentWidth: 520,
+  focusRingWidth: 2,
 } as const;
 
 export const radius = {
@@ -131,32 +149,64 @@ export const radius = {
   xs: 4,
   sm: 10,
   md: 14,
+  input: 16,
   lg: 18,
   xl: 22,
   xxl: 28,
   full: 999,
 } as const;
 
+export const motion = {
+  fast: 150,
+  base: 200,
+  slow: 250,
+  easingOut: 'ease-out' as const,
+} as const;
+
 // Per-weight custom font families only (omit fontWeight so Android does not fall back to system Roboto).
 export const typography = {
-  display: { fontSize: 40, lineHeight: 44, letterSpacing: -1.4, fontFamily: fontFamilies.extrabold },
-  hero: { fontSize: 34, lineHeight: 38, letterSpacing: -1.1, fontFamily: fontFamilies.extrabold },
+  // Auth/product display scale: Display 32/36, Title 24/30, Body 16/24, Label 13/18, Caption 12/16
+  display: { fontSize: 32, lineHeight: 36, letterSpacing: -1.1, fontFamily: fontFamilies.extrabold },
+  hero: { fontSize: 32, lineHeight: 36, letterSpacing: -1.0, fontFamily: fontFamilies.extrabold },
+  title: { fontSize: 24, lineHeight: 30, letterSpacing: -0.5, fontFamily: fontFamilies.bold },
   h1: { fontSize: 30, lineHeight: 36, letterSpacing: -0.7, fontFamily: fontFamilies.bold },
   h2: { fontSize: 22, lineHeight: 28, letterSpacing: -0.4, fontFamily: fontFamilies.bold },
   h3: { fontSize: 17, lineHeight: 22, letterSpacing: -0.2, fontFamily: fontFamilies.semibold },
-  otpDigit: { fontSize: 25, lineHeight: 30, fontFamily: fontFamilies.extrabold },
+  otpDigit: { fontSize: 22, lineHeight: 28, fontFamily: fontFamilies.extrabold },
   rowTitle: { fontSize: 16, lineHeight: 21, letterSpacing: -0.15, fontFamily: fontFamilies.semibold },
-  body: { fontSize: 16, lineHeight: 23, letterSpacing: -0.1, fontFamily: fontFamilies.regular },
-  bodyMedium: { fontSize: 16, lineHeight: 22, letterSpacing: -0.1, fontFamily: fontFamilies.medium },
-  bodySemibold: { fontSize: 16, lineHeight: 22, letterSpacing: -0.15, fontFamily: fontFamilies.semibold },
+  body: { fontSize: 16, lineHeight: 24, letterSpacing: -0.1, fontFamily: fontFamilies.regular },
+  bodyMedium: { fontSize: 16, lineHeight: 24, letterSpacing: -0.1, fontFamily: fontFamilies.medium },
+  bodySemibold: { fontSize: 16, lineHeight: 24, letterSpacing: -0.15, fontFamily: fontFamilies.semibold },
+  // Label 13/18 medium
   caption: { fontSize: 13, lineHeight: 18, fontFamily: fontFamilies.regular },
   captionMedium: { fontSize: 13, lineHeight: 18, fontFamily: fontFamilies.medium },
+  // Caption 12/16
   label: { fontSize: 12, lineHeight: 16, letterSpacing: 0.8, fontFamily: fontFamilies.semibold },
   eyebrow: { fontSize: 12, lineHeight: 16, letterSpacing: 1.4, fontFamily: fontFamilies.bold },
   tag: { fontSize: 11, lineHeight: 14, letterSpacing: 0.7, fontFamily: fontFamilies.semibold },
   micro: { fontSize: 11, lineHeight: 15, letterSpacing: 0.2, fontFamily: fontFamilies.medium },
   microTag: { fontSize: 10, lineHeight: 13, letterSpacing: 0.3, fontFamily: fontFamilies.bold },
 } as const;
+
+type TypographyStyle = (typeof typography)[keyof typeof typography];
+
+/**
+ * TextInput-safe typography. Never set `lineHeight` on RN TextInputs —
+ * it clips descenders/ascenders (emails, passwords, etc.) inside fixed-height fields.
+ */
+export function textInputTypography(from: TypographyStyle = typography.body): {
+  fontSize: number;
+  letterSpacing?: number;
+  fontFamily: string;
+} {
+  return {
+    fontSize: from.fontSize,
+    fontFamily: from.fontFamily,
+    ...('letterSpacing' in from && typeof from.letterSpacing === 'number'
+      ? { letterSpacing: from.letterSpacing }
+      : {}),
+  };
+}
 
 export const shadows = {
   soft: {
@@ -190,5 +240,5 @@ export const cardChrome = {
   ...shadows.soft,
 } as const;
 
-export const theme = { colors, fontFamilies, spacing, layout, radius, typography, shadows, cardChrome };
+export const theme = { colors, fontFamilies, spacing, layout, radius, motion, typography, shadows, cardChrome };
 export type Theme = typeof theme;

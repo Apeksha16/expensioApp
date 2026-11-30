@@ -1,11 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as AuthSession from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
+import Constants from 'expo-constants';
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LegalDocumentSheet, type LegalDocKind } from '../../components/LegalDocumentSheet';
 import { PrimaryButton } from '../../components/PrimaryButton';
+import { RollingCurrency } from '../../components/RollingCurrency';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { ScreenStatusBar } from '../../components/ScreenStatusBar';
 import { ENV } from '../../config/env';
@@ -13,6 +15,11 @@ import { useApp } from '../../context/AppContext';
 import { authenticateGoogle } from '../../services/authApi';
 import { colors, fontFamilies, layout, radius, shadows, spacing, typography } from '../../theme';
 import { normalizeAuthError } from '../../utils/errorNormalization';
+
+const APP_VERSION =
+  Constants.expoConfig?.version
+  ?? Constants.nativeAppVersion
+  ?? '1.0.0';
 
 const CHART_HEIGHTS = [34, 52, 28, 64, 44, 72];
 
@@ -112,7 +119,21 @@ export function AuthEntryScreen() {
     <View style={styles.screen}>
       <ScreenStatusBar surface="dark" />
       <View style={[styles.headerWrap, { paddingTop: insets.top + spacing.xs }]}>
-        <ScreenHeader tone="dark" showBrand />
+        <ScreenHeader
+          tone="dark"
+          showBrand
+          rightElement={(
+            <View style={styles.versionWrap}>
+              <Text
+                accessibilityLabel={`App version ${APP_VERSION}`}
+                maxFontSizeMultiplier={1.1}
+                style={styles.versionText}
+              >
+                v{APP_VERSION}
+              </Text>
+            </View>
+          )}
+        />
       </View>
       <ScrollView
         bounces={false}
@@ -159,7 +180,10 @@ export function AuthEntryScreen() {
           <View style={[styles.stackCard, styles.frontCard, isCompactHeight && styles.frontCardCompact]}>
             <View style={styles.frontCopy}>
               <Text style={styles.balanceLabel}>THIS MONTH</Text>
-              <Text style={[styles.balanceValue, isCompactHeight && styles.balanceValueCompact]}>₹24,580</Text>
+              <RollingCurrency
+                style={[styles.balanceValue, isCompactHeight && styles.balanceValueCompact]}
+                durationMs={2600}
+              />
               <View style={styles.trendRow}>
                 <Ionicons name="trending-up" size={14} color={colors.accentDark} />
                 <Text style={styles.trendText}>+₹1,240 this week</Text>
@@ -239,6 +263,21 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: layout.maxContentWidth,
     alignSelf: 'center',
+  },
+  versionWrap: {
+    minWidth: layout.headerButtonSize,
+    height: layout.headerButtonSize,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    paddingRight: spacing.xxs,
+  },
+  versionText: {
+    ...typography.micro,
+    fontSize: 10,
+    lineHeight: 12,
+    letterSpacing: 0.2,
+    color: colors.heroTextSubtle,
+    fontFamily: fontFamilies.medium,
   },
   container: {
     flexGrow: 1,
@@ -427,7 +466,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   titleCompact: {
-    ...typography.hero,
+    ...typography.title,
     marginBottom: spacing.xxs,
   },
   titleAccent: {

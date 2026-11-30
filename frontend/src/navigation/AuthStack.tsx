@@ -68,9 +68,13 @@ function syncAuthRoute(target: keyof AuthStackParamList) {
   if (current === target) return;
 
   const state = authNavigationRef.getRootState();
-  const existingIndex = state?.routes.findIndex((route) => route.name === target) ?? -1;
+  // Prefer the nearest prior instance so back from OTP restores the
+  // previous Email/Mobile form instead of pushing a fresh screen.
+  const existingIndex = state
+    ? [...state.routes].map((route) => route.name).lastIndexOf(target)
+    : -1;
 
-  if (state && existingIndex >= 0) {
+  if (state && existingIndex >= 0 && existingIndex <= state.index) {
     const popCount = state.index - existingIndex;
     if (popCount > 0) {
       authNavigationRef.dispatch(StackActions.pop(popCount));

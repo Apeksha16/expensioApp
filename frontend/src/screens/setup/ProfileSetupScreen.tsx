@@ -22,12 +22,17 @@ import { PrimaryButton } from '../../components/PrimaryButton';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { ScreenStatusBar } from '../../components/ScreenStatusBar';
 import { useApp } from '../../context/AppContext';
+import { DEFAULT_COUNTRY_DIAL } from '../../data/config';
+import { countryCodes } from '../../data/mock';
 import { onboardingApi } from '../../services/api/onboardingApi';
-import { completeOnboarding } from '../../services/authApi';
-import { fontFamilies, colors, layout, radius, shadows, spacing, typography } from '../../theme';
+import { verificationApi } from '../../services/api/verificationApi';
+import { completeOnboarding, restoreChallenge } from '../../services/authApi';
+import { fontFamilies, colors, layout, radius, shadows, spacing, textInputTypography, typography } from '../../theme';
 import type { OnboardingConfigResponse, OnboardingStatusResponse } from '../../types/api';
 import { formatINRInput } from '../../utils/format';
 import { logger } from '../../utils/logger';
+import { isValidIndianMobile } from '../../utils/validation';
+import { normalizeAuthError } from '../../utils/errorNormalization';
 
 interface EmploymentOption {
   value: string;
@@ -73,76 +78,44 @@ interface SequentialProgressBarProps {
 }
 
 function SequentialProgressBar({ activeStep, stepMeta }: SequentialProgressBarProps) {
-  const fillAnims = useRef([
-    new Animated.Value(0),
-    new Animated.Value(0),
-    new Animated.Value(0),
-    new Animated.Value(0),
-  ]).current;
-  const prevStepRef = useRef<number>(0);
-  const isInitialRef = useRef<boolean>(true);
+  const stepCount = stepMeta.length;
+  const fillAnims = useRef(
+    Array.from({ length: stepCount }, () => new Animated.Value(0)),
+  ).current;
+  const runIdRef = useRef(0);
   const [segmentWidth, setSegmentWidth] = useState(0);
 
   useEffect(() => {
-    const prev = prevStepRef.current;
-    const current = activeStep;
+    if (segmentWidth <= 0) return;
 
-    if (isInitialRef.current || prev === 0) {
-      isInitialRef.current = false;
-      // Sequential entrance: fill bars 1 by 1 from index 0 to current - 1
-      const stepDuration = Math.max(180, Math.min(260, 720 / Math.max(current, 1)));
-      const animations: Animated.CompositeAnimation[] = [];
+    const current = Math.max(1, Math.min(activeStep, stepCount));
+    const currentIndex = current - 1;
+    const runId = ++runIdRef.current;
 
-      for (let i = 0; i < current; i++) {
-        fillAnims[i].setValue(0);
-        animations.push(
-          Animated.timing(fillAnims[i], {
-            toValue: 1,
-            duration: stepDuration,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-          })
-        );
-      }
-      for (let i = current; i < 4; i++) {
+    // Reset upcoming steps; previous steps stay filled (no parallel wipe).
+    for (let i = 0; i < stepCount; i++) {
+      if (i < currentIndex) {
+        fillAnims[i].setValue(1);
+      } else {
         fillAnims[i].setValue(0);
       }
-
-      Animated.sequence(animations).start();
-    } else if (current > prev) {
-      // Forward transition: smoothly fill newly activated segments sequentially
-      const stepDuration = 260;
-      const animations: Animated.CompositeAnimation[] = [];
-      for (let i = prev; i < current; i++) {
-        animations.push(
-          Animated.timing(fillAnims[i], {
-            toValue: 1,
-            duration: stepDuration,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-          })
-        );
-      }
-      Animated.sequence(animations).start();
-    } else if (current < prev) {
-      // Backward transition: smoothly drain deactivated segments in reverse
-      const stepDuration = 220;
-      const animations: Animated.CompositeAnimation[] = [];
-      for (let i = prev - 1; i >= current; i--) {
-        animations.push(
-          Animated.timing(fillAnims[i], {
-            toValue: 0,
-            duration: stepDuration,
-            easing: Easing.inOut(Easing.cubic),
-            useNativeDriver: true,
-          })
-        );
-      }
-      Animated.sequence(animations).start();
     }
 
-    prevStepRef.current = current;
-  }, [activeStep, fillAnims]);
+    // Only the active step plays the fill animation on each page load.
+    Animated.timing(fillAnims[currentIndex], {
+      toValue: 1,
+      duration: 520,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (!finished || runId !== runIdRef.current) return;
+    });
+
+    return () => {
+      runIdRef.current += 1;
+      fillAnims[currentIndex].stopAnimation();
+    };
+  }, [activeStep, fillAnims, segmentWidth, stepCount]);
 
   return (
     <View
@@ -162,7 +135,7 @@ function SequentialProgressBar({ activeStep, stepMeta }: SequentialProgressBarPr
                   inputRange: [0, 1],
                   outputRange: [-segmentWidth, 0],
                 })
-              : 0;
+              : -segmentWidth;
           return (
             <View
               key={item.label}
@@ -181,11 +154,12 @@ function SequentialProgressBar({ activeStep, stepMeta }: SequentialProgressBarPr
               <Animated.View
                 style={[
                   styles.progressSegmentFill,
-                  {
-                    width: '100%',
-                    opacity: segmentWidth > 0 ? 1 : fillAnims[index],
-                    transform: [{ translateX }],
-                  },
+                  segmentWidth > 0
+                    ? {
+                        width: segmentWidth,
+                        transform: [{ translateX }],
+                      }
+                    : { width: 0 },
                 ]}
               />
             </View>
@@ -212,11 +186,17 @@ function SequentialProgressBar({ activeStep, stepMeta }: SequentialProgressBarPr
 export function ProfileSetupScreen() {
   const insets = useSafeAreaInsets();
   const {
-    setAuthPhase, phone, countryCode, verificationChannel, verificationTarget,
+    setAuthPhase, phone, countryCode, setPhoneCredentials, setVerification,
+    verificationChannel, verificationTarget,
     onboardingDraft, updateOnboardingDraft,
     applyAuthSession, onboardingStep, setOnboardingStep,
-    emailVerified, phoneVerified, avatarId, saveAvatarPreference,
+    emailVerified, phoneVerified, setPhoneVerified, avatarId, saveAvatarPreference,
+    logout,
   } = useApp();
+  const [mobileDraft, setMobileDraft] = useState('');
+  const [mobileFocused, setMobileFocused] = useState(false);
+  const countryIso = countryCodes.find((item) => item.dial === (countryCode || DEFAULT_COUNTRY_DIAL))?.code || 'IN';
+  const dial = countryCode || DEFAULT_COUNTRY_DIAL;
 
   const rawFirstName = onboardingDraft.firstName.trim();
   const initialFirstName = rawFirstName.toLowerCase() === 'expensio' ? '' : rawFirstName;
@@ -252,6 +232,12 @@ export function ProfileSetupScreen() {
     const isAtBottom = offsetY >= contentHeight - layoutHeight - 35;
     setCanScrollDown(isScrollable && !isAtBottom);
   };
+
+  useEffect(() => {
+    if (onboardingStep >= 1 && onboardingStep <= 4 && onboardingStep !== step) {
+      setStepState(onboardingStep);
+    }
+  }, [onboardingStep, step]);
 
   useEffect(() => {
     scrollViewRef.current?.scrollTo({ y: 0, animated: false });
@@ -308,6 +294,23 @@ export function ProfileSetupScreen() {
             const parts = status.profile.name.trim().split(/\s+/);
             if (parts[0] && !firstNameDraft.current) serverUpdates.firstName = parts[0];
             if (parts.slice(1).join(' ') && !lastNameDraft.current) serverUpdates.lastName = parts.slice(1).join(' ');
+          }
+          // Email signup: drop any leftover local phone until the user verifies one.
+          if (!status.isPhoneVerified && !status.profile?.phone) {
+            serverUpdates.phone = '';
+            setPhoneCredentials(dial, '');
+            setPhoneVerified(false);
+            setMobileDraft('');
+          } else if (status.profile?.phone) {
+            const digits = status.profile.phone.replace(/\D/g, '');
+            const dialDigits = dial.replace(/\D/g, '');
+            const local = dialDigits && digits.startsWith(dialDigits)
+              ? digits.slice(dialDigits.length)
+              : digits;
+            serverUpdates.phone = local;
+            setMobileDraft(local);
+            setPhoneCredentials(dial, local);
+            if (status.isPhoneVerified) setPhoneVerified(true);
           }
           if (Object.keys(serverUpdates).length > 0) {
             updateOnboardingDraftRef.current(serverUpdates);
@@ -395,23 +398,55 @@ export function ProfileSetupScreen() {
         return;
       }
       const emailToSubmit = onboardingDraft.email.trim().toLowerCase() || (verificationChannel === 'email' ? verificationTarget : '');
-      const phoneToSubmit = onboardingDraft.phone || (verificationChannel === 'phone' ? verificationTarget : phone);
+      const needsMobileLink = !isPhoneVerified;
+      const mobileDigits = mobileDraft.replace(/\D/g, '');
+      if (needsMobileLink) {
+        const mobileOk = dial === '+91'
+          ? isValidIndianMobile(mobileDigits, dial)
+          : /^\d{8,15}$/.test(mobileDigits);
+        if (!mobileOk) {
+          setError(dial === '+91' ? 'Enter a valid 10-digit mobile number.' : 'Enter a valid mobile number.');
+          isSubmittingRef.current = false;
+          return;
+        }
+      }
 
       setLoading(true);
       try {
+        if (needsMobileLink) {
+          // Verify ownership via SMS OTP, then attach phone and advance.
+          updateOnboardingDraft({ phone: mobileDigits, firstName, lastName, email: emailToSubmit });
+          setPhoneCredentials(dial, mobileDigits);
+          const res = await verificationApi.startMobileVerification({
+            phone: mobileDigits,
+            countryCode: countryIso,
+          });
+          if (res.data?.challengeId) restoreChallenge(mobileDigits, res.data.challengeId);
+          setVerification(
+            'phone',
+            mobileDigits,
+            res.data?.resendCooldownSeconds,
+            res.data?.challengeId,
+            'setup',
+          );
+          setAuthPhase('otp');
+          return;
+        }
+
         await onboardingApi.updateProfile({
           firstName,
           lastName,
           email: emailToSubmit || undefined,
-          phone: phoneToSubmit || undefined,
-          countryCode: countryCode || undefined,
+          phone: onboardingDraft.phone || phone || undefined,
+          countryCode: countryIso,
         });
         setStep(2);
       } catch (requestError) {
         setError(
-          requestError instanceof Error
+          normalizeAuthError(requestError, 'otp').message
+          || (requestError instanceof Error
             ? requestError.message
-            : 'Unable to connect. Check your internet connection and tap Retry.',
+            : 'Unable to connect. Check your internet connection and tap Retry.'),
         );
       } finally {
         setLoading(false);
@@ -511,7 +546,7 @@ export function ProfileSetupScreen() {
         lastName: onboardingDraft.lastName.trim(),
         email: normalizedEmail || undefined,
         phone: normalizedPhone || undefined,
-        countryCode: countryCode || undefined,
+        countryCode: countryIso,
         employmentType: (selectedEmployment.backendType || onboardingDraft.employmentType).toUpperCase(),
         incomeAmountMinor: `${Math.round((Number(onboardingDraft.incomeRupees) || 0) * 100)}`,
         cashBalanceMinor: `${Math.round((Number(onboardingDraft.cashRupees) || 0) * 100)}`,
@@ -530,31 +565,42 @@ export function ProfileSetupScreen() {
 
   const goBack = () => {
     if (step === 1) {
-      setAuthPhase('mobile');
-    } else {
-      setStep(step - 1);
+      // Leave incomplete onboarding cleanly — do not dump a live session onto Email/Mobile.
+      void logout();
+      return;
     }
+    setStep(step - 1);
   };
 
-  // Verified contacts calculation
-  const rawPhone = onboardingDraft.phone || phone;
-  const phoneDigits = rawPhone.replace(/\D/g, '');
-  const dialDigits = countryCode.replace(/\D/g, '');
+  // Verified contacts — only show phone when it is actually verified (never a stale leftover).
+  const emailValue = onboardingDraft.email || (verificationChannel === 'email' ? verificationTarget : '');
+  const isEmailVerified = Boolean(
+    emailVerified
+    || serverStatus?.isEmailVerified
+    || (verificationChannel === 'email' && Boolean(verificationTarget || onboardingDraft.email))
+  );
+  // Prefer local phoneVerified so a just-completed setup OTP is not overwritten by stale status.
+  const isPhoneVerified = Boolean(
+    phoneVerified
+    || serverStatus?.isPhoneVerified
+    || Boolean(serverStatus?.profile?.phone)
+  );
+  const rawVerifiedPhone = isPhoneVerified
+    ? (serverStatus?.profile?.phone || onboardingDraft.phone || phone)
+    : '';
+  const phoneDigits = rawVerifiedPhone.replace(/\D/g, '');
+  const dialDigits = dial.replace(/\D/g, '');
   const localPhone = dialDigits && phoneDigits.startsWith(dialDigits)
     ? phoneDigits.slice(dialDigits.length)
     : phoneDigits;
   const phoneValue = localPhone
-    ? `${countryCode} ${localPhone.slice(0, 5)} ${localPhone.slice(5)}`
+    ? `${dial} ${localPhone.slice(0, 5)} ${localPhone.slice(5)}`.trim()
     : '';
-  const emailValue = onboardingDraft.email || (verificationChannel === 'email' ? verificationTarget : '');
-  const isPhoneVerified = Boolean(
-    serverStatus?.isPhoneVerified ??
-    (phoneVerified || (verificationChannel === 'phone' && Boolean(verificationTarget || phone || onboardingDraft.phone)))
-  );
-  const isEmailVerified = Boolean(
-    serverStatus?.isEmailVerified ??
-    (emailVerified || (verificationChannel === 'email' && Boolean(verificationTarget || onboardingDraft.email)))
-  );
+  const needsMobileLink = !isPhoneVerified;
+  const mobileDigits = mobileDraft.replace(/\D/g, '');
+  const isMobileReady = dial === '+91'
+    ? isValidIndianMobile(mobileDigits, dial)
+    : /^\d{8,15}$/.test(mobileDigits);
 
   const verifiedContacts = [
     emailValue && emailValue.trim() !== '' ? {
@@ -567,7 +613,7 @@ export function ProfileSetupScreen() {
       id: 'phone',
       label: 'MOBILE NUMBER',
       value: phoneValue.trim(),
-      isVerified: isPhoneVerified,
+      isVerified: true,
     } : null,
   ].filter((item): item is { id: string; label: string; value: string; isVerified: boolean } => item !== null);
 
@@ -577,12 +623,15 @@ export function ProfileSetupScreen() {
 
   const canContinue = (() => {
     if (activeStep === 1) {
-      return Boolean(
+      const namesOk = Boolean(
         currentFirst &&
         currentLast &&
         currentFirst.toLowerCase() !== 'expensio' &&
         currentLast.toLowerCase() !== 'user'
       );
+      if (!namesOk) return false;
+      if (needsMobileLink) return isMobileReady;
+      return true;
     }
     if (activeStep === 2) {
       return Boolean(
@@ -624,8 +673,9 @@ export function ProfileSetupScreen() {
   };
 
   const continueButtonText =
-    activeStep === 1 ? 'Continue to Work' :
-    activeStep === 2 ? 'Continue to Money' :
+    activeStep === 1
+      ? (needsMobileLink ? 'Verify mobile' : 'Continue to Work')
+      : activeStep === 2 ? 'Continue to Money' :
     activeStep === 3 ? 'Continue to Review' :
     'Create account';
 
@@ -745,6 +795,45 @@ export function ProfileSetupScreen() {
                     ))}
                   </View>
                 </>
+              ) : null}
+
+              {needsMobileLink ? (
+                <View style={styles.mobileSection}>
+                  <View style={styles.contactSectionHeading}>
+                    <Text style={styles.formSectionTitle}>Mobile number</Text>
+                    <Text style={styles.contactSectionHint}>Required · verify with OTP</Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.mobileInputRow,
+                      mobileFocused && styles.mobileInputRowFocused,
+                      error.toLowerCase().includes('mobile') && styles.mobileInputRowError,
+                    ]}
+                  >
+                    <View style={styles.mobileDialChip}>
+                      <Text style={styles.mobileDialText}>{dial}</Text>
+                    </View>
+                    <TextInput
+                      accessibilityLabel="Mobile number"
+                      value={mobileDraft}
+                      onChangeText={(value) => {
+                        setError('');
+                        setMobileDraft(value.replace(/\D/g, '').slice(0, dial === '+91' ? 10 : 15));
+                      }}
+                      onFocus={() => setMobileFocused(true)}
+                      onBlur={() => setMobileFocused(false)}
+                      keyboardType="number-pad"
+                      autoComplete="tel"
+                      textContentType="telephoneNumber"
+                      maxLength={dial === '+91' ? 10 : 15}
+                      placeholder="9876543210"
+                      placeholderTextColor={colors.textTertiary}
+                      style={styles.mobileInput}
+                      {...(Platform.OS === 'android' ? { includeFontPadding: false, textAlignVertical: 'center' as const } : {})}
+                    />
+                  </View>
+                  <Text style={styles.mobileHelper}>We'll send a one-time code to confirm this number.</Text>
+                </View>
               ) : null}
             </View>
           ) : null}
@@ -1033,11 +1122,52 @@ const styles = StyleSheet.create({
     flex: 1,
     height: '100%',
     color: colors.accentDark,
-    ...typography.captionMedium,
+    fontSize: typography.captionMedium.fontSize,
     fontFamily: fontFamilies.bold,
     paddingVertical: 0,
   },
   verifiedFields: { gap: spacing.xs },
+  mobileSection: { gap: spacing.xs, marginTop: spacing.sm },
+  mobileInputRow: {
+    minHeight: layout.inputHeight,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1.5,
+    borderColor: colors.controlBorder,
+    paddingHorizontal: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  mobileInputRowFocused: {
+    borderColor: colors.accentDark,
+  },
+  mobileInputRowError: {
+    borderColor: colors.expense,
+  },
+  mobileDialChip: {
+    paddingHorizontal: spacing.xs,
+    paddingVertical: spacing.xxs,
+    borderRadius: radius.sm,
+    backgroundColor: colors.accentSoft,
+  },
+  mobileDialText: {
+    ...typography.captionMedium,
+    color: colors.accentDark,
+    fontFamily: fontFamilies.bold,
+  },
+  mobileInput: {
+    flex: 1,
+    minWidth: 0,
+    height: '100%',
+    ...textInputTypography(typography.body),
+    color: colors.textPrimary,
+    paddingVertical: 0,
+  },
+  mobileHelper: {
+    ...typography.micro,
+    color: colors.textSecondary,
+  },
   contactField: {
     minHeight: 58,
     paddingHorizontal: spacing.sm,

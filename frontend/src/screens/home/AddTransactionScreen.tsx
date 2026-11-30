@@ -216,7 +216,7 @@ const styles = StyleSheet.create({
   metaRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   metaIcon: { width: 30, height: 30, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accentSoft },
   metaLabel: { flex: 1, ...typography.caption, color: colors.textSecondary },
-  dateInput: { minWidth: 112, ...typography.captionMedium, color: colors.textPrimary, textAlign: 'right', paddingVertical: spacing.xs },
+  dateInput: { minWidth: 112, fontSize: typography.captionMedium.fontSize, fontFamily: typography.captionMedium.fontFamily, color: colors.textPrimary, textAlign: 'right', paddingVertical: 0 },
   error: { ...typography.caption, color: colors.expense, marginTop: -spacing.xs },
   save: { marginTop: spacing.xs },
 });

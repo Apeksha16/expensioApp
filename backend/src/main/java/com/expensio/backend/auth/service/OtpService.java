@@ -11,6 +11,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -123,6 +125,11 @@ public class OtpService {
 
     /**
      * Verifies the OTP code against challenge ID or target identifier.
+     * <p>
+     * When {@code challengeId} is missing, unknown, stale, or mismatched, falls back to the
+     * latest active challenge for {@code targetIdentifier + purpose}. This prevents correct
+     * emailed codes from failing because the client held a fake/stale challenge id
+     * (e.g. anti-enumeration signup responses).
      */
     @Transactional
     public boolean verifyChallenge(String challengeId, String targetIdentifier, String purpose, String plainOtp) {
@@ -130,30 +137,14 @@ public class OtpService {
             throw new BadRequestException("OTP code is required");
         }
 
+        // Autofill / paste can include spaces or dashes — keep digits only.
+        String normalizedOtp = plainOtp.trim().replaceAll("[^0-9]", "");
+        if (normalizedOtp.length() < 4 || normalizedOtp.length() > 8) {
+            throw new BadRequestException("OTP code is required");
+        }
+
         Instant now = Instant.now();
-        OtpVerification verification;
-
-        if (challengeId != null && !challengeId.isBlank()) {
-            verification = otpRepository.findByChallengeId(challengeId.trim())
-                    .orElseThrow(() -> new BadRequestException("Invalid or expired OTP challenge"));
-        } else if (targetIdentifier != null && !targetIdentifier.isBlank()) {
-            verification = otpRepository.findTopByTargetIdentifierAndPurposeAndConsumedAtIsNullOrderByCreatedAtDesc(
-                    targetIdentifier.trim(),
-                    purpose
-            ).orElseThrow(() -> new BadRequestException("No active OTP challenge found"));
-        } else {
-            throw new BadRequestException("Either challengeId or target identifier is required");
-        }
-
-        // Check purpose
-        if (!verification.getPurpose().equalsIgnoreCase(purpose)) {
-            throw new BadRequestException("Invalid challenge purpose");
-        }
-
-        // Check if already consumed
-        if (verification.getConsumedAt() != null) {
-            throw new BadRequestException("This OTP has already been used");
-        }
+        OtpVerification verification = resolveActiveChallenge(challengeId, targetIdentifier, purpose);
 
         // Check expiry
         if (now.isAfter(verification.getExpiresAt())) {
@@ -165,9 +156,13 @@ public class OtpService {
             throw new BadRequestException("Maximum verification attempts exceeded. Please request a new OTP");
         }
 
-        // Validate OTP hash
-        String inputHash = tokenHashService.hash(plainOtp.trim());
-        if (!verification.getOtpHash().equals(inputHash)) {
+        // Validate OTP hash (constant-time compare)
+        String inputHash = tokenHashService.hash(normalizedOtp);
+        byte[] expected = verification.getOtpHash() == null
+                ? new byte[0]
+                : verification.getOtpHash().getBytes(StandardCharsets.UTF_8);
+        byte[] actual = inputHash.getBytes(StandardCharsets.UTF_8);
+        if (!MessageDigest.isEqual(expected, actual)) {
             verification.setAttempts(verification.getAttempts() + 1);
             otpRepository.save(verification);
             int remaining = verification.getMaxAttempts() - verification.getAttempts();
@@ -178,6 +173,50 @@ public class OtpService {
         verification.setConsumedAt(now);
         otpRepository.save(verification);
         return true;
+    }
+
+    private OtpVerification resolveActiveChallenge(String challengeId, String targetIdentifier, String purpose) {
+        String normalizedTarget = targetIdentifier == null ? null : targetIdentifier.trim();
+        String normalizedPurpose = purpose == null ? null : purpose.trim();
+
+        if (challengeId != null && !challengeId.isBlank()) {
+            Optional<OtpVerification> byId = otpRepository.findByChallengeId(challengeId.trim());
+            if (byId.isPresent()) {
+                OtpVerification candidate = byId.get();
+                boolean purposeMatches = normalizedPurpose != null
+                        && candidate.getPurpose() != null
+                        && candidate.getPurpose().equalsIgnoreCase(normalizedPurpose);
+                boolean targetMatches = normalizedTarget == null
+                        || normalizedTarget.isBlank()
+                        || (candidate.getTargetIdentifier() != null
+                        && candidate.getTargetIdentifier().equalsIgnoreCase(normalizedTarget));
+
+                if (purposeMatches && targetMatches) {
+                    if (candidate.getConsumedAt() != null) {
+                        throw new BadRequestException("This OTP has already been used");
+                    }
+                    return candidate;
+                }
+                log.warn(
+                        "OTP challengeId={} did not match purpose/target (purposeOk={}, targetOk={}); falling back to active challenge lookup",
+                        challengeId.trim(),
+                        purposeMatches,
+                        targetMatches
+                );
+            } else {
+                log.warn("OTP challengeId={} not found; falling back to active challenge lookup", challengeId.trim());
+            }
+        }
+
+        if (normalizedTarget != null && !normalizedTarget.isBlank() && normalizedPurpose != null && !normalizedPurpose.isBlank()) {
+            return otpRepository.findTopByTargetIdentifierAndPurposeAndConsumedAtIsNullOrderByCreatedAtDesc(
+                            normalizedTarget,
+                            normalizedPurpose
+                    )
+                    .orElseThrow(() -> new BadRequestException("No active OTP challenge found"));
+        }
+
+        throw new BadRequestException("Either challengeId or target identifier is required");
     }
 }
 

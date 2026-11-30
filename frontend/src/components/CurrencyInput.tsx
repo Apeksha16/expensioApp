@@ -205,7 +205,9 @@ const styles = StyleSheet.create({
     bottom: 0,
     color: colors.transparent,
     backgroundColor: colors.transparent,
-    ...typography.h2,
+    fontSize: typography.h2.fontSize,
+    fontFamily: typography.h2.fontFamily,
+    letterSpacing: typography.h2.letterSpacing,
     paddingVertical: 0,
   },
 });

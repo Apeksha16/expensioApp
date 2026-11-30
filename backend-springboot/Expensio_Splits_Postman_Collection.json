@@ -1,0 +1,206 @@
+{
+  "info": {
+    "name": "Expensio Splits Module API",
+    "_postman_id": "f1a2b3c4-3333-4444-aaaa-1234567890ef",
+    "description": "End-to-end verification collection for the Expensio Splits Module (/api/v1/splits).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
+    { "key": "email", "value": "test@example.com", "type": "string" },
+    { "key": "password", "value": "Password123!", "type": "string" },
+    { "key": "token", "value": "", "type": "string" },
+    { "key": "userId", "value": "", "type": "string" },
+    { "key": "friendId", "value": "", "type": "string" },
+    { "key": "groupId", "value": "", "type": "string" },
+    { "key": "splitExpenseId", "value": "", "type": "string" },
+    { "key": "paymentId", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "0. Setup & Auth",
+      "item": [
+        {
+          "name": "0.1 Health Check",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/actuator/health", "host": ["{{baseUrl}}"], "path": ["actuator", "health"] }
+          }
+        },
+        {
+          "name": "0.2 Login User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "const data = json.data || json;",
+                  "if (data.accessToken) pm.collectionVariables.set('token', data.accessToken);",
+                  "if (data.user && data.user.id) pm.collectionVariables.set('userId', data.user.id);",
+                  "pm.test('Login succeeded', () => { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/v1/auth/email/login", "host": ["{{baseUrl}}"], "path": ["v1", "auth", "email", "login"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Groups & Simplification",
+      "item": [
+        {
+          "name": "1.1 Create Split Group",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.id) pm.collectionVariables.set('groupId', json.id);",
+                  "pm.test('Status is 201', () => { pm.response.to.have.status(201); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Goa Trip\",\n  \"description\": \"Weekend trip\",\n  \"memberParticipantIds\": [\"{{friendId}}\"]\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1/splits/groups", "host": ["{{baseUrl}}"], "path": ["api", "v1", "splits", "groups"] }
+          }
+        },
+        {
+          "name": "1.2 List Groups",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/splits/groups", "host": ["{{baseUrl}}"], "path": ["api", "v1", "splits", "groups"] }
+          }
+        },
+        {
+          "name": "1.3 Simplify Group Debts (Preview)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/splits/groups/{{groupId}}/simplify", "host": ["{{baseUrl}}"], "path": ["api", "v1", "splits", "groups", "{{groupId}}", "simplify"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Shared Expenses & Share Review",
+      "item": [
+        {
+          "name": "2.1 Create Equal Split Expense",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.id) pm.collectionVariables.set('splitExpenseId', json.id);",
+                  "pm.test('Status is 201', () => { pm.response.to.have.status(201); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "postman-split-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"groupId\": \"{{groupId}}\",\n  \"title\": \"Hotel Booking\",\n  \"totalMinor\": 200000,\n  \"splitMethod\": \"EQUAL\",\n  \"expenseDate\": \"2026-11-20\",\n  \"shares\": [\n    { \"participantId\": \"{{userId}}\" },\n    { \"participantId\": \"{{friendId}}\" }\n  ]\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/splits/expenses", "host": ["{{baseUrl}}"], "path": ["api", "v1", "splits", "expenses"] }
+          }
+        },
+        {
+          "name": "2.2 List Split Expenses",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/splits/expenses", "host": ["{{baseUrl}}"], "path": ["api", "v1", "splits", "expenses"] }
+          }
+        },
+        {
+          "name": "2.3 Acknowledge Own Share",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"ACKNOWLEDGED\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1/splits/expenses/{{splitExpenseId}}/shares/review", "host": ["{{baseUrl}}"], "path": ["api", "v1", "splits", "expenses", "{{splitExpenseId}}", "shares", "review"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Balances, Payments & Activity",
+      "item": [
+        {
+          "name": "3.1 Get Balances Summary",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/splits/balances", "host": ["{{baseUrl}}"], "path": ["api", "v1", "splits", "balances"] }
+          }
+        },
+        {
+          "name": "3.2 Record Creditor Payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.id) pm.collectionVariables.set('paymentId', json.id);",
+                  "pm.test('Status is 201', () => { pm.response.to.have.status(201); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"groupId\": \"{{groupId}}\",\n  \"counterpartyParticipantId\": \"{{friendId}}\",\n  \"amountMinor\": 50000,\n  \"method\": \"UPI\",\n  \"recordedByCreditor\": true,\n  \"note\": \"Partial UPI repayment\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/splits/payments", "host": ["{{baseUrl}}"], "path": ["api", "v1", "splits", "payments"] }
+          }
+        },
+        {
+          "name": "3.3 Get Activity Feed",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/splits/activity?limit=20", "host": ["{{baseUrl}}"], "path": ["api", "v1", "splits", "activity"], "query": [{ "key": "limit", "value": "20" }] }
+          }
+        }
+      ]
+    }
+  ]
+}

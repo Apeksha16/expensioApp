@@ -54,6 +54,9 @@ public class SecurityConfig {
                         .requestMatchers("/v1/users/**").hasRole("APPLICATION")
                         .requestMatchers("/api/v1/friends/**").hasRole("APPLICATION")
                         .requestMatchers("/api/v1/devices/**").hasRole("APPLICATION")
+                        .requestMatchers("/api/v1/budgets/**").hasRole("APPLICATION")
+                        .requestMatchers("/v1/expenses/**", "/api/v1/expenses/**").hasRole("APPLICATION")
+                        .requestMatchers("/v1/splits/**", "/api/v1/splits/**").hasRole("APPLICATION")
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

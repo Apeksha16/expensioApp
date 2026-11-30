@@ -1,0 +1,523 @@
+{
+  "info": {
+    "name": "Expensio Expenses Module API",
+    "_postman_id": "e8f9a0b1-2222-4444-9999-1234567890cd",
+    "description": "End-to-end verification collection for the Expensio Expenses Module (/v1/expenses and /api/v1/expenses).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "email",
+      "value": "test@example.com",
+      "type": "string"
+    },
+    {
+      "key": "password",
+      "value": "Password123!",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "userId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "friendId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "expenseId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "expenseVersion",
+      "value": "0",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Setup & Auth",
+      "item": [
+        {
+          "name": "0.1 Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/actuator/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["actuator", "health"]
+            }
+          }
+        },
+        {
+          "name": "0.2 Login User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "const data = json.data || json;",
+                  "if (data.accessToken) {",
+                  "    pm.collectionVariables.set('token', data.accessToken);",
+                  "}",
+                  "if (data.user && data.user.id) {",
+                  "    pm.collectionVariables.set('userId', data.user.id);",
+                  "}",
+                  "pm.test('Login succeeded', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(data.accessToken).to.be.a('string');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/auth/email/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "auth", "email", "login"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Config, Categories & Read",
+      "item": [
+        {
+          "name": "1.1 Get Expense Config",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/expenses/config",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "expenses", "config"]
+            }
+          }
+        },
+        {
+          "name": "1.2 Get Categories (from Budgets + Others)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/expenses/categories?month=2026-11",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "expenses", "categories"],
+              "query": [
+                {
+                  "key": "month",
+                  "value": "2026-11"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "1.3 Get Monthly Summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/expenses/summary?month=2026-11",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "expenses", "summary"],
+              "query": [
+                {
+                  "key": "month",
+                  "value": "2026-11"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "1.4 List Monthly Expenses",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/expenses?month=2026-11&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "expenses"],
+              "query": [
+                {
+                  "key": "month",
+                  "value": "2026-11"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Create, Edit & Delete Lifecycle",
+      "item": [
+        {
+          "name": "2.1 Create Personal Expense (with Idempotency-Key)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.id) {",
+                  "    pm.collectionVariables.set('expenseId', json.id);",
+                  "}",
+                  "if (json.version !== undefined) {",
+                  "    pm.collectionVariables.set('expenseVersion', String(json.version));",
+                  "}",
+                  "pm.test('Status is 201', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-expense-001"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Lunch\",\n  \"amountMinor\": 45000,\n  \"paymentMode\": \"DEBIT_CARD\",\n  \"categoryId\": \"others\",\n  \"expenseDate\": \"2026-11-20\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/expenses",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "expenses"]
+            }
+          }
+        },
+        {
+          "name": "2.2 Get Single Expense",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/expenses/{{expenseId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "expenses", "{{expenseId}}"]
+            }
+          }
+        },
+        {
+          "name": "2.3 Update Expense",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.version !== undefined) {",
+                  "    pm.collectionVariables.set('expenseVersion', String(json.version));",
+                  "}",
+                  "pm.test('Status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Lunch Updated\",\n  \"amountMinor\": 50000,\n  \"paymentMode\": \"CASH\",\n  \"categoryId\": \"others\",\n  \"expenseDate\": \"2026-11-20\",\n  \"version\": {{expenseVersion}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/expenses/{{expenseId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "expenses", "{{expenseId}}"]
+            }
+          }
+        },
+        {
+          "name": "2.4 Delete Expense (Soft Delete)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 204', function () {",
+                  "    pm.response.to.have.status(204);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/expenses/{{expenseId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "expenses", "{{expenseId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Error & Validation Checks",
+      "item": [
+        {
+          "name": "3.1 Unauthorized (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 401', function () {",
+                  "    pm.response.to.have.status(401);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/expenses",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "expenses"]
+            }
+          }
+        },
+        {
+          "name": "3.2 Future Date Rejected (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "pm.test('Status is 422 FUTURE_DATE_NOT_ALLOWED', function () {",
+                  "    pm.response.to.have.status(422);",
+                  "    pm.expect(json.code).to.eql('FUTURE_DATE_NOT_ALLOWED');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Future Expense\",\n  \"amountMinor\": 10000,\n  \"paymentMode\": \"CASH\",\n  \"categoryId\": \"others\",\n  \"expenseDate\": \"2099-01-01\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/expenses",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "expenses"]
+            }
+          }
+        },
+        {
+          "name": "3.3 Invalid Month Format (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "pm.test('Status is 400 INVALID_MONTH_YEAR', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(json.code).to.eql('INVALID_MONTH_YEAR');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/expenses?month=invalid",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "expenses"],
+              "query": [
+                {
+                  "key": "month",
+                  "value": "invalid"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

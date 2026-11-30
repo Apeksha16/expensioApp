@@ -33,7 +33,8 @@
                 "exec": [
                   "if (pm.response.code === 200) {",
                   "  const json = pm.response.json();",
-                  "  pm.collectionVariables.set('tokenUserA', json.accessToken);",
+                  "  const data = json.data || json;",
+                  "  if (data.accessToken) pm.collectionVariables.set('tokenUserA', data.accessToken);",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -59,9 +60,10 @@
                 "exec": [
                   "if (pm.response.code === 200) {",
                   "  const json = pm.response.json();",
-                  "  pm.collectionVariables.set('tokenUserB', json.accessToken);",
-                  "  if (json.user && json.user.id) {",
-                  "    pm.collectionVariables.set('userBId', json.user.id);",
+                  "  const data = json.data || json;",
+                  "  if (data.accessToken) pm.collectionVariables.set('tokenUserB', data.accessToken);",
+                  "  if (data.user && data.user.id) {",
+                  "    pm.collectionVariables.set('userBId', data.user.id);",
                   "  }",
                   "}"
                 ],

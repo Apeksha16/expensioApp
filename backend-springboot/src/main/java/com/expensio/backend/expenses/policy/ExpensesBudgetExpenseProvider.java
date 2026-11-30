@@ -1,0 +1,159 @@
+package com.expensio.backend.expenses.policy;
+
+import com.expensio.backend.budgets.domain.Budget;
+import com.expensio.backend.budgets.domain.BudgetSource;
+import com.expensio.backend.budgets.policy.BudgetExpenseProvider;
+import com.expensio.backend.budgets.repository.BudgetRepository;
+import com.expensio.backend.expenses.config.ExpensesProperties;
+import com.expensio.backend.expenses.domain.Expense;
+import com.expensio.backend.expenses.domain.ExpenseParticipant;
+import com.expensio.backend.expenses.repository.ExpenseParticipantRepository;
+import com.expensio.backend.expenses.repository.ExpenseRepository;
+import org.springframework.context.annotation.Primary;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.YearMonth;
+import java.util.*;
+
+@Service
+@Primary
+public class ExpensesBudgetExpenseProvider implements BudgetExpenseProvider {
+
+    private final ExpenseRepository expenseRepository;
+    private final ExpenseParticipantRepository participantRepository;
+    private final BudgetRepository budgetRepository;
+    private final ExpensesProperties expensesProperties;
+
+    public ExpensesBudgetExpenseProvider(
+            ExpenseRepository expenseRepository,
+            ExpenseParticipantRepository participantRepository,
+            BudgetRepository budgetRepository,
+            ExpensesProperties expensesProperties) {
+        this.expenseRepository = expenseRepository;
+        this.participantRepository = participantRepository;
+        this.budgetRepository = budgetRepository;
+        this.expensesProperties = expensesProperties;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, Long> getSpentMinorByBudget(UUID userId, int year, int month) {
+        YearMonth ym = YearMonth.of(year, month);
+        List<Budget> budgets = budgetRepository.findByUserIdAndYearAndMonthOrderByCreatedAtAscIdAsc(userId, year, month);
+        if (budgets.isEmpty()) {
+            return Map.of();
+        }
+
+        List<Expense> expenses = expenseRepository.findAllVisibleForMonth(userId, ym.atDay(1), ym.atEndOfMonth());
+        if (expenses.isEmpty()) {
+            return Map.of();
+        }
+
+        Set<UUID> validBudgetIds = new HashSet<>();
+        Map<BudgetKey, UUID> budgetIdByKey = new HashMap<>();
+        for (Budget b : budgets) {
+            validBudgetIds.add(b.getId());
+            budgetIdByKey.putIfAbsent(
+                    new BudgetKey(b.getCategoryId().toLowerCase(Locale.ROOT), b.getSource()),
+                    b.getId()
+            );
+        }
+
+        Map<UUID, ExpenseParticipant> userParticipants = loadUserParticipants(userId, expenses);
+        Map<UUID, Long> spentByBudget = new HashMap<>();
+
+        for (Expense e : expenses) {
+            ExpenseParticipant participant = userParticipants.get(e.getId());
+            if (e.getCreatorUserId().equals(userId)) {
+                BudgetSource derivedSource = expensesProperties.resolveBudgetSource(e.getPaymentMode());
+                UUID budgetId = budgetIdByKey.get(new BudgetKey(e.getCategoryId().toLowerCase(Locale.ROOT), derivedSource));
+                if (budgetId != null) {
+                    long ownSpent = e.isSplit()
+                            ? (participant != null ? participant.getShareMinor() : 0L)
+                            : e.getAmountMinor();
+                    spentByBudget.merge(budgetId, ownSpent, Long::sum);
+                }
+            } else if (participant != null && participant.getAssignedBudgetId() != null
+                    && validBudgetIds.contains(participant.getAssignedBudgetId())) {
+                spentByBudget.merge(participant.getAssignedBudgetId(), participant.getShareMinor(), Long::sum);
+            }
+        }
+
+        return spentByBudget;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long getUnallocatedSpentMinorBySource(UUID userId, int year, int month, BudgetSource source) {
+        YearMonth ym = YearMonth.of(year, month);
+        List<Expense> expenses = expenseRepository.findAllVisibleForMonth(userId, ym.atDay(1), ym.atEndOfMonth());
+        if (expenses.isEmpty()) {
+            return 0L;
+        }
+
+        List<Budget> budgets = budgetRepository.findByUserIdAndYearAndMonthOrderByCreatedAtAscIdAsc(userId, year, month);
+        Set<UUID> validBudgetIds = new HashSet<>();
+        Set<BudgetKey> allocatedKeys = new HashSet<>();
+        for (Budget b : budgets) {
+            validBudgetIds.add(b.getId());
+            allocatedKeys.add(new BudgetKey(b.getCategoryId().toLowerCase(Locale.ROOT), b.getSource()));
+        }
+
+        Map<UUID, ExpenseParticipant> userParticipants = loadUserParticipants(userId, expenses);
+        long unallocated = 0L;
+
+        for (Expense e : expenses) {
+            BudgetSource derivedSource = expensesProperties.resolveBudgetSource(e.getPaymentMode());
+            if (derivedSource != source) {
+                continue;
+            }
+            ExpenseParticipant participant = userParticipants.get(e.getId());
+            boolean isCreator = e.getCreatorUserId().equals(userId);
+            boolean matchedByCreatorBudget = isCreator
+                    && allocatedKeys.contains(new BudgetKey(e.getCategoryId().toLowerCase(Locale.ROOT), derivedSource));
+            boolean matchedByAssignedBudget = !isCreator
+                    && participant != null
+                    && participant.getAssignedBudgetId() != null
+                    && validBudgetIds.contains(participant.getAssignedBudgetId());
+
+            if (!matchedByCreatorBudget && !matchedByAssignedBudget) {
+                unallocated += e.isSplit()
+                        ? (participant != null ? participant.getShareMinor() : 0L)
+                        : e.getAmountMinor();
+            }
+        }
+
+        return unallocated;
+    }
+
+    @Override
+    @Transactional
+    public boolean assignParticipantShareToBudget(UUID userId, UUID expenseId, UUID budgetId) {
+        Optional<ExpenseParticipant> participantOpt = participantRepository.findByExpenseIdAndUserId(expenseId, userId);
+        if (participantOpt.isEmpty()) {
+            return false;
+        }
+        ExpenseParticipant participant = participantOpt.get();
+        participant.setAssignedBudgetId(budgetId);
+        participantRepository.save(participant);
+        return true;
+    }
+
+    private Map<UUID, ExpenseParticipant> loadUserParticipants(UUID userId, List<Expense> expenses) {
+        List<UUID> splitIds = expenses.stream().filter(Expense::isSplit).map(Expense::getId).toList();
+        if (splitIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, ExpenseParticipant> map = new HashMap<>();
+        for (ExpenseParticipant p : participantRepository.findByExpenseIdIn(splitIds)) {
+            if (p.getUserId().equals(userId)) {
+                map.put(p.getExpenseId(), p);
+            }
+        }
+        return map;
+    }
+
+    private record BudgetKey(String categoryId, BudgetSource source) {
+    }
+}

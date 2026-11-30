@@ -103,3 +103,41 @@ app:
       - avatar_10
       - avatar_11
       - avatar_12
+  budgets:
+    default-icon-id: others
+    default-currency: INR
+    near-limit-threshold-percent: 80
+    reserved-categories:
+      - others
+    icon-allowlist:
+      - food
+      - groceries
+      - shopping
+      - travel
+      - transport
+      - entertainment
+      - healthcare
+      - education
+      - bills
+      - rent
+      - personal_care
+      - others
+  expenses:
+    min-amount-minor: 1
+    max-amount-minor: 10000000000
+    default-currency: INR
+    default-page-limit: 20
+    max-page-limit: 50
+    mutations-per-minute: 30
+    idempotency-ttl-hours: 24
+    payment-mode-to-source:
+      CASH: CASH
+      DEBIT_CARD: INCOME
+      CREDIT_CARD: INCOME
+  splits:
+    default-currency: INR
+    min-amount-minor: 1
+    max-amount-minor: 10000000000
+    mutations-per-minute: 30
+    idempotency-ttl-hours: 24
+    payment-request-expiry-hours: 72

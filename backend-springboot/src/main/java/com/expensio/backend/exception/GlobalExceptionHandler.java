@@ -1,7 +1,13 @@
 package com.expensio.backend.exception;
 
+import com.expensio.backend.budgets.exception.BudgetApiException;
+import com.expensio.backend.budgets.exception.BudgetErrorCode;
+import com.expensio.backend.expenses.exception.ExpenseApiException;
+import com.expensio.backend.expenses.exception.ExpenseErrorCode;
 import com.expensio.backend.friends.exception.FriendApiException;
 import com.expensio.backend.friends.exception.FriendErrorCode;
+import com.expensio.backend.splits.exception.SplitApiException;
+import com.expensio.backend.splits.exception.SplitErrorCode;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,6 +30,63 @@ import java.util.Map;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(SplitApiException.class)
+    public ResponseEntity<ErrorResponse> handleSplitApiException(
+            SplitApiException ex,
+            HttpServletRequest request) {
+
+        SplitErrorCode errorCode = ex.getErrorCode();
+        HttpStatus status = errorCode.getHttpStatus();
+        ErrorResponse errorResponse = new ErrorResponse(
+                errorCode.name(),
+                status.value(),
+                status.getReasonPhrase(),
+                ex.getMessage(),
+                request.getRequestURI(),
+                ex.getFieldErrors()
+        );
+
+        return ResponseEntity.status(status).body(errorResponse);
+    }
+
+    @ExceptionHandler(ExpenseApiException.class)
+    public ResponseEntity<ErrorResponse> handleExpenseApiException(
+            ExpenseApiException ex,
+            HttpServletRequest request) {
+
+        ExpenseErrorCode errorCode = ex.getErrorCode();
+        HttpStatus status = errorCode.getHttpStatus();
+        ErrorResponse errorResponse = new ErrorResponse(
+                errorCode.name(),
+                status.value(),
+                status.getReasonPhrase(),
+                ex.getMessage(),
+                request.getRequestURI(),
+                ex.getFieldErrors()
+        );
+
+        return ResponseEntity.status(status).body(errorResponse);
+    }
+
+    @ExceptionHandler(BudgetApiException.class)
+    public ResponseEntity<ErrorResponse> handleBudgetApiException(
+            BudgetApiException ex,
+            HttpServletRequest request) {
+
+        BudgetErrorCode errorCode = ex.getErrorCode();
+        HttpStatus status = errorCode.getHttpStatus();
+        ErrorResponse errorResponse = new ErrorResponse(
+                errorCode.name(),
+                status.value(),
+                status.getReasonPhrase(),
+                ex.getMessage(),
+                request.getRequestURI(),
+                ex.getFieldErrors()
+        );
+
+        return ResponseEntity.status(status).body(errorResponse);
+    }
 
     @ExceptionHandler(FriendApiException.class)
     public ResponseEntity<ErrorResponse> handleFriendApiException(

@@ -2,6 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { fontFamilies, colors, layout, radius, spacing, typography } from '../theme';
+import { AuthProgress } from './auth/AuthProgress';
 
 interface ScreenHeaderProps {
   tone?: 'dark' | 'light';
@@ -58,30 +59,12 @@ export function ScreenHeader({
 
       <View style={styles.center}>
         {typeof step === 'number' && typeof totalSteps === 'number' && totalSteps > 0 ? (
-          <View
-            accessible
-            accessibilityLabel={`Step ${step} of ${totalSteps}`}
-            style={styles.progress}
-          >
-            {Array.from({ length: totalSteps }, (_, index) => {
-              const active = index + 1 <= step;
-              return (
-                <View
-                  key={index}
-                  style={[
-                    styles.progressDash,
-                    isDark
-                      ? active
-                        ? styles.progressDashDarkActive
-                        : styles.progressDashDarkIdle
-                      : active
-                        ? styles.progressDashLightActive
-                        : styles.progressDashLightIdle,
-                  ]}
-                />
-              );
-            })}
-          </View>
+          <AuthProgress
+            step={step}
+            totalSteps={totalSteps}
+            tone={isDark ? 'dark' : 'light'}
+            showLabel
+          />
         ) : showBrand ? (
           <View style={styles.brand}>
             <View style={styles.brandMark}>
@@ -177,27 +160,5 @@ const styles = StyleSheet.create({
   },
   brandTextLight: {
     color: colors.accentDark,
-  },
-  progress: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  progressDash: {
-    width: 24,
-    height: 4,
-    borderRadius: radius.xxs,
-  },
-  progressDashDarkActive: {
-    backgroundColor: colors.surprise,
-  },
-  progressDashDarkIdle: {
-    backgroundColor: colors.heroTrackIdle,
-  },
-  progressDashLightActive: {
-    backgroundColor: colors.accent,
-  },
-  progressDashLightIdle: {
-    backgroundColor: colors.border,
   },
 });

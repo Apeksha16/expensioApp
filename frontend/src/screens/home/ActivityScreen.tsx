@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { InputField } from '../../components/InputField';
@@ -311,9 +311,9 @@ const styles = StyleSheet.create({
   },
   scroll: { paddingTop: spacing.xl, paddingBottom: 160, gap: spacing.lg },
   searchBox: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, borderRadius: radius.full, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  searchInput: { flex: 1, minWidth: 0, ...typography.caption, color: colors.textPrimary, paddingVertical: spacing.xs },
+  searchInput: { flex: 1, minWidth: 0, fontSize: typography.caption.fontSize, fontFamily: typography.caption.fontFamily, color: colors.textPrimary, paddingVertical: 0 },
   dateRange: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  rangeInput: { flex: 1, minWidth: 0, height: 42, borderRadius: radius.md, paddingHorizontal: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, ...typography.caption, color: colors.textPrimary },
+  rangeInput: { flex: 1, minWidth: 0, height: 42, borderRadius: radius.md, paddingHorizontal: spacing.sm, paddingVertical: 0, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, fontSize: typography.caption.fontSize, fontFamily: typography.caption.fontFamily, color: colors.textPrimary },
   rangeDivider: { ...typography.caption, color: colors.textTertiary },
   filters: { gap: spacing.xs },
   filter: {

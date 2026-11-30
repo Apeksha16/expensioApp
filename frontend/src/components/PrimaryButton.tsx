@@ -1,21 +1,27 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AccessibilityState,
+  Animated,
+  Easing,
   Pressable,
   StyleSheet,
   Text,
   TextStyle,
+  View,
   ViewStyle,
 } from 'react-native';
-import { fontFamilies, colors, layout, radius, shadows, spacing, typography } from '../theme';
+import { fontFamilies, colors, layout, motion, radius, shadows, spacing, typography } from '../theme';
+import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/haptics';
 
 interface Props {
   title: string;
   onPress: () => void;
   disabled?: boolean;
   loading?: boolean;
+  /** Briefly shows a checkmark after a successful action. */
+  success?: boolean;
   variant?: 'primary' | 'secondary' | 'ghost' | 'lime' | 'danger';
   surface?: 'light' | 'dark';
   size?: 'md' | 'lg';
@@ -33,6 +39,7 @@ export function PrimaryButton({
   onPress,
   disabled,
   loading,
+  success,
   variant = 'primary',
   surface = 'light',
   size = 'lg',
@@ -50,6 +57,33 @@ export function PrimaryButton({
   const isDanger = variant === 'danger';
   const isGhost = variant === 'ghost';
   const isDarkSurface = surface === 'dark';
+  const [showSuccess, setShowSuccess] = useState(false);
+  const successScale = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (!success) {
+      setShowSuccess(false);
+      return;
+    }
+    setShowSuccess(true);
+    triggerSuccessHaptic();
+    Animated.sequence([
+      Animated.timing(successScale, {
+        toValue: 1.06,
+        duration: motion.fast,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(successScale, {
+        toValue: 1,
+        duration: motion.fast,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+    const timer = setTimeout(() => setShowSuccess(false), 900);
+    return () => clearTimeout(timer);
+  }, [success, successScale]);
 
   const resolvedTextColor = labelColor
     ?? (isPrimary || isDanger
@@ -69,63 +103,106 @@ export function PrimaryButton({
         : colors.accent;
 
   const disabledTextColor = isDarkSurface ? colors.heroButtonDisabledText : colors.disabledText;
+  const isDisabled = Boolean(disabled || loading || showSuccess);
 
   return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled || loading}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? title}
-      accessibilityHint={accessibilityHint}
-      accessibilityState={{
-        disabled: Boolean(disabled || loading),
-        busy: Boolean(loading),
-        ...accessibilityState,
-      }}
-      style={({ pressed }) => [
-        styles.base,
-        size === 'md' && styles.sizeMd,
-        isPrimary && styles.primary,
-        isLime && styles.lime,
-        isDanger && styles.danger,
-        isSecondary && (isDarkSurface ? styles.secondaryDark : styles.secondary),
-        isGhost && styles.ghost,
-        disabled && !loading && (isDarkSurface ? styles.disabledDark : styles.disabled),
-        pressed && !disabled && styles.pressed,
-        style,
-      ]}
-    >
-      {loading ? (
-        <ActivityIndicator color={disabled ? disabledTextColor : spinnerColor} />
-      ) : (
-        <>
-          {icon ? (
-            <Ionicons
-              name={icon}
-              size={size === 'md' ? 16 : 18}
-              color={disabled ? disabledTextColor : resolvedTextColor}
+    <Animated.View style={{ transform: [{ scale: successScale }] }}>
+      <Pressable
+        onPress={() => {
+          triggerLightHaptic();
+          onPress();
+        }}
+        disabled={isDisabled}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel ?? title}
+        accessibilityHint={accessibilityHint}
+        accessibilityState={{
+          disabled: Boolean(disabled || loading),
+          busy: Boolean(loading),
+          ...accessibilityState,
+        }}
+        style={({ pressed }) => [
+          styles.base,
+          size === 'md' && styles.sizeMd,
+          isPrimary && styles.primary,
+          isLime && styles.lime,
+          isDanger && styles.danger,
+          isSecondary && (isDarkSurface ? styles.secondaryDark : styles.secondary),
+          isGhost && styles.ghost,
+          disabled && !loading && !showSuccess && (isDarkSurface ? styles.disabledDark : styles.disabled),
+          pressed && !isDisabled && styles.pressed,
+          style,
+        ]}
+      >
+        {loading ? (
+          <View style={styles.loadingRow}>
+            <ActivityIndicator
+              size="small"
+              color={spinnerColor}
+              accessibilityLabel="Loading"
             />
-          ) : null}
-          <Text
-            maxFontSizeMultiplier={1.3}
-            style={[
-              styles.label,
-              size === 'md' && styles.labelMd,
-              isPrimary && styles.labelPrimary,
-              isLime && styles.labelLime,
-              isDanger && styles.labelDanger,
-              isSecondary && (isDarkSurface ? styles.labelSecondaryDark : styles.labelSecondary),
-              isGhost && styles.labelGhost,
-              labelColor ? { color: labelColor } : null,
-              disabled && (isDarkSurface ? styles.labelDisabledDark : styles.labelDisabled),
-              textStyle,
-            ]}
-          >
-            {title}
-          </Text>
-        </>
-      )}
-    </Pressable>
+            <Text
+              maxFontSizeMultiplier={1.3}
+              style={[
+                styles.label,
+                size === 'md' && styles.labelMd,
+                isPrimary && styles.labelPrimary,
+                isLime && styles.labelLime,
+                isDanger && styles.labelDanger,
+                isSecondary && (isDarkSurface ? styles.labelSecondaryDark : styles.labelSecondary),
+                isGhost && styles.labelGhost,
+                labelColor ? { color: labelColor } : null,
+                textStyle,
+              ]}
+            >
+              {title}
+            </Text>
+          </View>
+        ) : showSuccess ? (
+          <View style={styles.loadingRow}>
+            <Ionicons name="checkmark-circle" size={20} color={resolvedTextColor} />
+            <Text
+              maxFontSizeMultiplier={1.3}
+              style={[
+                styles.label,
+                size === 'md' && styles.labelMd,
+                { color: resolvedTextColor, fontFamily: fontFamilies.bold },
+                textStyle,
+              ]}
+            >
+              {title}
+            </Text>
+          </View>
+        ) : (
+          <>
+            {icon ? (
+              <Ionicons
+                name={icon}
+                size={size === 'md' ? 16 : 18}
+                color={disabled ? disabledTextColor : resolvedTextColor}
+              />
+            ) : null}
+            <Text
+              maxFontSizeMultiplier={1.3}
+              style={[
+                styles.label,
+                size === 'md' && styles.labelMd,
+                isPrimary && styles.labelPrimary,
+                isLime && styles.labelLime,
+                isDanger && styles.labelDanger,
+                isSecondary && (isDarkSurface ? styles.labelSecondaryDark : styles.labelSecondary),
+                isGhost && styles.labelGhost,
+                labelColor ? { color: labelColor } : null,
+                disabled && (isDarkSurface ? styles.labelDisabledDark : styles.labelDisabled),
+                textStyle,
+              ]}
+            >
+              {title}
+            </Text>
+          </>
+        )}
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -183,8 +260,14 @@ const styles = StyleSheet.create({
     elevation: 0,
   },
   pressed: {
-    opacity: 0.9,
-    transform: [{ scale: 0.985 }],
+    opacity: 0.92,
+    transform: [{ scale: 0.98 }],
+  },
+  loadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
   },
   label: {
     ...typography.bodySemibold,

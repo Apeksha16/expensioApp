@@ -1,6 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { forwardRef, useState } from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -8,7 +9,8 @@ import {
   TextInputProps,
   View,
 } from 'react-native';
-import { fontFamilies, colors, layout, radius, spacing, typography } from '../theme';
+import { fontFamilies, colors, layout, radius, spacing, textInputTypography, typography } from '../theme';
+import { FieldError } from './FieldError';
 
 interface Props extends TextInputProps {
   label?: string;
@@ -57,6 +59,8 @@ export const InputField = forwardRef<React.ElementRef<typeof TextInput>, Props>(
           placeholderTextColor={colors.textTertiary}
           secureTextEntry={effectiveSecureTextEntry}
           style={[styles.input, style]}
+          // Prevent Android from adding extra font padding that clips glyphs.
+          {...(Platform.OS === 'android' ? { includeFontPadding: false, textAlignVertical: 'center' as const } : {})}
           onFocus={(event) => {
             setFocused(true);
             onFocus?.(event);
@@ -85,18 +89,14 @@ export const InputField = forwardRef<React.ElementRef<typeof TextInput>, Props>(
         ) : null}
         {rightElement}
       </View>
-      {error ? (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {error}
-        </Text>
-      ) : null}
+      <FieldError message={error} />
     </View>
   );
 });
 
 const styles = StyleSheet.create({
   wrap: {
-    gap: spacing.xs,
+    gap: spacing.xxs,
   },
   label: {
     ...typography.captionMedium,
@@ -104,8 +104,8 @@ const styles = StyleSheet.create({
     fontFamily: fontFamilies.bold,
   },
   field: {
-    minHeight: layout.inputHeight,
-    borderRadius: radius.lg,
+    height: layout.inputHeight,
+    borderRadius: radius.input,
     backgroundColor: colors.surface,
     borderWidth: 1.5,
     borderColor: colors.controlBorder,
@@ -115,17 +115,21 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   fieldFocused: {
-    borderColor: colors.accentDark,
+    borderColor: colors.focusRingOnCream,
+    borderWidth: layout.focusRingWidth,
   },
   fieldError: {
-    borderColor: colors.expense,
+    borderColor: colors.error,
   },
   input: {
     flex: 1,
     minWidth: 0,
-    ...typography.body,
+    height: '100%',
+    ...textInputTypography(typography.body),
     color: colors.textPrimary,
-    paddingVertical: spacing.sm,
+    // Vertical padding + lineHeight clips text inside fixed-height fields on iOS.
+    paddingVertical: 0,
+    paddingHorizontal: 0,
   },
   eyeButton: {
     width: layout.headerButtonSize,
@@ -137,9 +141,5 @@ const styles = StyleSheet.create({
   },
   eyePressed: {
     backgroundColor: colors.surfaceMuted,
-  },
-  error: {
-    ...typography.caption,
-    color: colors.expense,
   },
 });

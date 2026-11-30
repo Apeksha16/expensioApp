@@ -158,4 +158,34 @@ class OtpServiceTest {
 
         assertEquals(5, challenge.getAttempts());
     }
+
+    @Test
+    @DisplayName("Should fall back to active email challenge when challengeId is fake/stale")
+    void testVerifyFallsBackWhenChallengeIdUnknown() {
+        String plainOtp = "112233";
+        String hashedOtp = tokenHashService.hash(plainOtp);
+
+        OtpVerification active = new OtpVerification(
+                "EMAIL",
+                "user@example.com",
+                hashedOtp,
+                "EMAIL_VERIFICATION",
+                Instant.now().plus(5, ChronoUnit.MINUTES)
+        );
+        active.setChallengeId("real-challenge");
+        active.setMaxAttempts(5);
+        active.setAttempts(0);
+        databaseList.add(active);
+        databaseByChallenge.put("real-challenge", active);
+
+        boolean verified = otpService.verifyChallenge(
+                "fake-challenge-id",
+                "user@example.com",
+                "EMAIL_VERIFICATION",
+                " 112-233 "
+        );
+
+        assertTrue(verified);
+        assertNotNull(active.getConsumedAt());
+    }
 }

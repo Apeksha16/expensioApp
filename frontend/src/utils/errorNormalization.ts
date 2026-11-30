@@ -143,9 +143,17 @@ export function normalizeAuthError(
   }
 
   if (error instanceof Error) {
+    const msg = error.message || '';
+    if (/incomplete|no session token|could not be completed|email verified\. please continue/i.test(msg)) {
+      return {
+        kind: 'validation',
+        message: msg || 'Sign-in could not be completed. Please try again.',
+        isLockedOut: false,
+      };
+    }
     return {
       kind: 'unknown',
-      message: error.message || 'Something went wrong. Please try again.',
+      message: msg || 'Something went wrong. Please try again.',
       isLockedOut: false,
     };
   }

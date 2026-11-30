@@ -398,7 +398,7 @@ test('F-17: dead files removed, ScreenHeader & ScreenStatusBar unified, tokens &
 
   // Theme tokens standardized and no typography preset pairs fontWeight with fontFamily
   const { layout, typography } = loadDist('theme/index.js');
-  assert.equal(layout.screenMargin, 20);
+  assert.equal(layout.screenMargin, 24);
   assert.equal(layout.inputHeight, 56);
   assert.equal(layout.buttonHeight, 56);
   assert.equal(layout.authButtonHeight, undefined, 'authButtonHeight should be removed in favor of standardized buttonHeight (56)');

@@ -50,7 +50,7 @@ import { FriendsSyncController } from '../services/friendsSync';
 import { createDefaultPreferences, clearPersistedUserSession } from '../services/sessionCleanup';
 import { createSplitExpense } from '../utils/splits';
 import { triggerErrorHaptic, triggerSuccessHaptic } from '../utils/haptics';
-import { clearPendingAuthState, type AuthResponse } from '../services/authApi';
+import { clearPendingAuthState, restoreChallenge, type AuthResponse } from '../services/authApi';
 import { EMAIL_CHANGE_ENABLED } from '../services/emailChangeService';
 import { userApi } from '../services/api/userApi';
 import { authApi as backendAuthApi } from '../services/api/authApi';
@@ -82,18 +82,27 @@ interface AppState {
   countryCode: string;
   verificationChannel: 'phone' | 'email';
   verificationTarget: string;
-  verificationReturnPhase: 'mobile' | 'email';
+  verificationReturnPhase: 'mobile' | 'email' | 'setup';
   otpCooldownSeconds: number | null;
+  emailAuthMode: 'login' | 'register';
+  setEmailAuthMode: (mode: 'login' | 'register') => void;
   passwordResetEmail: string;
   setPasswordResetEmail: (email: string) => void;
   pendingResetToken: string;
   setPendingResetToken: (token: string) => void;
   phoneVerified: boolean;
   emailVerified: boolean;
+  setPhoneVerified: (verified: boolean) => void;
   onboardingStep: number;
   onboardingDraft: OnboardingDraft;
   setPhoneCredentials: (countryCode: string, phone: string) => void;
-  setVerification: (channel: 'phone' | 'email', target: string, cooldownSeconds?: number) => void;
+  setVerification: (
+    channel: 'phone' | 'email',
+    target: string,
+    cooldownSeconds?: number,
+    challengeId?: string,
+    returnPhase?: 'mobile' | 'email' | 'setup',
+  ) => void;
   updateOnboardingDraft: (draft: Partial<OnboardingDraft>) => void;
   setOnboardingStep: (step: number) => void;
   profile: UserProfile | null;
@@ -197,9 +206,10 @@ export const AppContext = createContext<AppState | null>(null);
 interface PendingVerificationState {
   channel: 'phone' | 'email';
   target: string;
-  returnPhase: 'mobile' | 'email';
+  returnPhase: 'mobile' | 'email' | 'setup';
   phone?: string;
   countryCode?: string;
+  challengeId?: string;
   createdAt: number;
 }
 
@@ -224,11 +234,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [countryCode, setCountryCode] = useState('+91');
   const [verificationChannel, setVerificationChannel] = useState<'phone' | 'email'>('phone');
   const [verificationTarget, setVerificationTarget] = useState('');
-  const [verificationReturnPhase, setVerificationReturnPhase] = useState<'mobile' | 'email'>('mobile');
+  const [verificationReturnPhase, setVerificationReturnPhase] = useState<'mobile' | 'email' | 'setup'>('mobile');
   const [otpCooldownSeconds, setOtpCooldownSeconds] = useState<number | null>(null);
+  const [emailAuthMode, setEmailAuthMode] = useState<'login' | 'register'>('login');
   const [passwordResetEmail, setPasswordResetEmail] = useState('');
   const [pendingResetToken, setPendingResetToken] = useState('');
-  const [phoneVerified, setPhoneVerified] = useState(false);
+  const [phoneVerified, setPhoneVerifiedState] = useState(false);
   const [emailVerified, setEmailVerified] = useState(false);
   const [onboardingStep, setOnboardingStepState] = useState(1);
   const [onboardingDraft, setOnboardingDraft] = useState<OnboardingDraft>({
@@ -479,9 +490,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
     setPhone('');
     setCountryCode('+91');
-    setPhoneVerified(false);
+    setPhoneVerifiedState(false);
     setEmailVerified(false);
+    setEmailAuthMode('login');
     setOnboardingStepState(1);
+    setVerificationChannel('phone');
     setVerificationTarget('');
     setVerificationReturnPhase('mobile');
     setOtpCooldownSeconds(null);
@@ -637,14 +650,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           pending
           && typeof pending.createdAt === 'number'
           && Date.now() - pending.createdAt < PENDING_VERIFICATION_TTL_MS
-          && (pending.returnPhase === 'mobile' || pending.returnPhase === 'email')
+          && (pending.returnPhase === 'mobile' || pending.returnPhase === 'email' || pending.returnPhase === 'setup')
         ) {
           if (pending.phone) setPhone(pending.phone);
           if (pending.countryCode) setCountryCode(pending.countryCode);
+          if (pending.challengeId) restoreChallenge(pending.target, pending.challengeId);
           setVerificationChannel(pending.channel);
           setVerificationTarget(pending.target);
           setVerificationReturnPhase(pending.returnPhase);
-          setAuthPhase(pending.returnPhase);
+          setOtpCooldownSeconds(null);
+          // Interrupted setup phone-link should resume OTP, not the setup form.
+          setAuthPhase(pending.returnPhase === 'setup' ? 'otp' : pending.returnPhase);
           showToast('error', 'Your previous verification was interrupted. Request a new code to continue.');
           return;
         }
@@ -663,7 +679,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       setPhone(user.phone || '');
       setCountryCode(user.countryCode || '+91');
-      setPhoneVerified(session.phoneVerified === true);
+      setPhoneVerifiedState(session.phoneVerified === true);
       setEmailVerified(session.emailVerified === true);
 
       const mergedDraft: OnboardingDraft = {
@@ -680,6 +696,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       onboardingDraftRef.current = mergedDraft;
 
       setOnboardingStepState(session.onboardingStep || 1);
+
+      // Resume in-progress setup mobile OTP even when a session already exists.
+      const pendingSetup = await readJson<PendingVerificationState>(STORAGE_KEYS.pendingVerification).catch(() => null);
+      if (
+        !session.isProfileComplete
+        && pendingSetup
+        && typeof pendingSetup.createdAt === 'number'
+        && Date.now() - pendingSetup.createdAt < PENDING_VERIFICATION_TTL_MS
+        && pendingSetup.returnPhase === 'setup'
+        && pendingSetup.channel === 'phone'
+      ) {
+        if (pendingSetup.phone) setPhone(pendingSetup.phone);
+        if (pendingSetup.countryCode) setCountryCode(pendingSetup.countryCode);
+        if (pendingSetup.challengeId) restoreChallenge(pendingSetup.target, pendingSetup.challengeId);
+        setVerificationChannel('phone');
+        setVerificationTarget(pendingSetup.target);
+        setVerificationReturnPhase('setup');
+        setAuthPhase('otp');
+        showToast('error', 'Your previous verification was interrupted. Request a new code to continue.');
+        return;
+      }
+
       setAuthPhase(session.isProfileComplete ? 'main' : 'setup');
     } catch (error) {
       setRestoreError(error instanceof Error ? error.message : 'Unable to load saved data from this device.');
@@ -820,6 +858,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       verificationTarget,
       verificationReturnPhase,
       otpCooldownSeconds,
+      emailAuthMode,
+      setEmailAuthMode,
       passwordResetEmail,
       setPasswordResetEmail,
       pendingResetToken,
@@ -833,8 +873,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setPhone(number);
         setProfileState((current) => ({ ...current, countryCode: code, mobile: number }));
       },
-      setVerification: (channel, target, cooldownSeconds) => {
-        const returnPhase = channel === 'email' ? 'email' : 'mobile';
+      setVerification: (channel, target, cooldownSeconds, challengeId, returnPhaseOverride) => {
+        const returnPhase = returnPhaseOverride
+          ?? (channel === 'email' ? 'email' : 'mobile');
+        const trimmedChallenge = typeof challengeId === 'string' ? challengeId.trim() : '';
+        if (trimmedChallenge) restoreChallenge(target, trimmedChallenge);
         setVerificationChannel(channel);
         setVerificationTarget(target);
         setVerificationReturnPhase(returnPhase);
@@ -845,8 +888,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           returnPhase,
           phone: channel === 'phone' ? target : phone,
           countryCode,
+          challengeId: trimmedChallenge || undefined,
           createdAt: Date.now(),
         } satisfies PendingVerificationState).catch(() => {});
+      },
+      setPhoneVerified: (verified) => {
+        setPhoneVerifiedState(verified);
+        void updateSession((session) => ({ ...session, phoneVerified: verified }));
       },
       updateOnboardingDraft: (draft) => {
         const ownerId = localDataOwnerRef.current;
@@ -1587,14 +1635,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
       },
       applyAuthSession: async (response) => {
-        if (!response.token || !response.user) {
-          throw new Error('Authentication response was incomplete.');
+        const sessionToken = [response.token, (response as { accessToken?: string }).accessToken]
+          .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+          ?.trim();
+        if (!sessionToken || !response.user) {
+          throw new Error('Sign-in could not be completed. Please try again.');
         }
-        const nextEmailVerified = response.verifiedChannel === 'email' || emailVerified;
-        const nextPhoneVerified = response.verifiedChannel === 'phone' || phoneVerified;
-        if (nextEmailVerified && !emailVerified) setEmailVerified(true);
-        if (nextPhoneVerified && !phoneVerified) setPhoneVerified(true);
         const authenticatedUser = response.user;
+        // Never inherit a stale local phone after email signup/login.
+        const resolvedPhone = (authenticatedUser.phone || '').trim()
+          || (response.verifiedChannel === 'phone' ? phone : '')
+          || '';
+        const nextEmailVerified = response.verifiedChannel === 'email' || emailVerified || Boolean(authenticatedUser.email);
+        const nextPhoneVerified = Boolean(resolvedPhone) && (
+          response.verifiedChannel === 'phone' || phoneVerified || Boolean(authenticatedUser.phone)
+        );
+        if (nextEmailVerified && !emailVerified) setEmailVerified(true);
+        setPhoneVerifiedState(nextPhoneVerified);
+        if (resolvedPhone) {
+          const dialDigits = countryCode.replace(/\D/g, '');
+          const phoneDigits = resolvedPhone.replace(/\D/g, '');
+          const local = dialDigits && phoneDigits.startsWith(dialDigits)
+            ? phoneDigits.slice(dialDigits.length)
+            : phoneDigits;
+          setPhone(local || phoneDigits);
+        } else {
+          setPhone('');
+        }
         const nextProfile: UserProfile = {
           id: authenticatedUser.id,
           name: authenticatedUser.name || '',
@@ -1602,7 +1669,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           monthlyIncome: Number(authenticatedUser.incomeAmountMinor?.slice(0, -2) || authenticatedUser.salary || 0),
           cashInHand: Number((authenticatedUser.cashBalanceMinor || '0').slice(0, -2) || 0),
           savings: Number((authenticatedUser.savingsAmountMinor || '0').slice(0, -2) || 0),
-          phone: authenticatedUser.phone || phone,
+          phone: resolvedPhone,
           countryCode,
           email: authenticatedUser.email || '',
         };
@@ -1629,7 +1696,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const currentDraft = onboardingDraftRef.current;
 
         await writeSession({
-          accessToken: response.token,
+          accessToken: sessionToken,
           refreshToken: response.refreshToken,
           user: nextProfile as unknown as Record<string, unknown>,
           isProfileComplete: isFullyComplete,
@@ -1641,7 +1708,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
 
         let targetOnboardingStep = isFullyComplete ? 4 : (onboardingStep || 1);
-        if (!isFullyComplete && response.token) {
+        if (!isFullyComplete && sessionToken) {
           try {
             const statusRes = await onboardingApi.getStatus();
             if (statusRes?.data) {
@@ -1657,7 +1724,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 targetOnboardingStep = 4;
               }
               await writeSession({
-                accessToken: response.token,
+                accessToken: sessionToken,
                 refreshToken: response.refreshToken,
                 user: nextProfile as unknown as Record<string, unknown>,
                 isProfileComplete: isFullyComplete,
@@ -1683,7 +1750,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           firstName: isPlaceholderName ? '' : (cleanFirstName || (current.firstName?.toLowerCase() === 'expensio' ? '' : current.firstName)),
           lastName: isPlaceholderName ? '' : (cleanLastName || (current.lastName?.toLowerCase() === 'user' ? '' : current.lastName)),
           email: authenticatedUser.email || current.email,
-          phone: authenticatedUser.phone || current.phone,
+          // Email auth must not keep a leftover phone from a prior session.
+          phone: resolvedPhone || (response.verifiedChannel === 'email' ? '' : current.phone),
         }));
         void removeValue(STORAGE_KEYS.pendingVerification).catch(() => {});
         setOtpCooldownSeconds(null);
@@ -1691,7 +1759,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       },
       beginVerification: async (response, channel, target) => {
         if (!response.user && !target) {
-          throw new Error('Authentication response was incomplete.');
+          throw new Error('Sign-in could not be completed. Please try again.');
         }
         const resolvedUser = response.user ?? { email: channel === 'email' ? target : undefined, phone: channel === 'phone' ? target : undefined };
         const nextProfile: UserProfile = {
@@ -1701,7 +1769,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           monthlyIncome: Number(resolvedUser.incomeAmountMinor?.slice(0, -2) || resolvedUser.salary || 0),
           cashInHand: 0,
           savings: 0,
-          phone: resolvedUser.phone || phone,
+          phone: channel === 'email' ? '' : (resolvedUser.phone || phone),
           countryCode,
           email: resolvedUser.email || (channel === 'email' ? target : ''),
         };
@@ -1734,13 +1802,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setPreferences(nextPreferences);
         setProfile(nextProfile);
         setProfileState((current) => ({ ...current, ...savedProfile, ...nextPreferences }));
+        if (channel === 'email') {
+          setPhone('');
+          setPhoneVerifiedState(false);
+        }
         setOnboardingDraft((current) => ({
           ...current,
           firstName: resolvedUser.name?.split(/\s+/)[0] || current.firstName,
           lastName: resolvedUser.name?.split(/\s+/).slice(1).join(' ') || current.lastName,
           email: resolvedUser.email || (channel === 'email' ? target : current.email),
-          phone: resolvedUser.phone || current.phone,
+          phone: channel === 'email' ? '' : (resolvedUser.phone || current.phone),
         }));
+        const trimmedChallenge = typeof response.challengeId === 'string' ? response.challengeId.trim() : '';
+        if (trimmedChallenge) restoreChallenge(target, trimmedChallenge);
+        if (channel === 'email') setEmailAuthMode('register');
         setVerificationChannel(channel);
         setVerificationTarget(target);
         setVerificationReturnPhase(channel === 'email' ? 'email' : 'mobile');
@@ -1749,14 +1824,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           channel,
           target,
           returnPhase: channel === 'email' ? 'email' : 'mobile',
-          phone: channel === 'phone' ? target : nextProfile.phone,
+          phone: channel === 'phone' ? target : '',
           countryCode,
+          challengeId: trimmedChallenge || undefined,
           createdAt: Date.now(),
         } satisfies PendingVerificationState).catch(() => {});
         setAuthPhase('otp');
       },
     }),
-    [authPhase, restoreError, restoreLocalState, restoreAccountData, clearInMemoryUserState, persistLocalData, runWithLocalLock, notifyBudgetThresholds, showToast, phone, countryCode, profile, profileState, preferences, friends, splitGroups, splits, transactions, budgets, goals, recurringPayments, verificationChannel, verificationTarget, verificationReturnPhase, otpCooldownSeconds, passwordResetEmail, pendingResetToken, phoneVerified, emailVerified, onboardingDraft, onboardingStep, friendships, acceptedFriendships, incomingFriendships, outgoingFriendships, friendCounts, friendsLoading, friendsRefreshing, friendsError, friendsNormalizedError, friendsSyncMeta, pendingFriendActionIds, addFriendTriggerCount, refreshFriends, refreshFriendsInternal, syncPendingActionState],
+    [authPhase, restoreError, restoreLocalState, restoreAccountData, clearInMemoryUserState, persistLocalData, runWithLocalLock, notifyBudgetThresholds, showToast, phone, countryCode, profile, profileState, preferences, friends, splitGroups, splits, transactions, budgets, goals, recurringPayments, verificationChannel, verificationTarget, verificationReturnPhase, otpCooldownSeconds, emailAuthMode, passwordResetEmail, pendingResetToken, phoneVerified, emailVerified, onboardingDraft, onboardingStep, friendships, acceptedFriendships, incomingFriendships, outgoingFriendships, friendCounts, friendsLoading, friendsRefreshing, friendsError, friendsNormalizedError, friendsSyncMeta, pendingFriendActionIds, addFriendTriggerCount, refreshFriends, refreshFriendsInternal, syncPendingActionState],
   );
 
   return (

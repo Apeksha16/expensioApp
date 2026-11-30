@@ -1,12 +1,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { AuthHeroShell } from '../../components/AuthHeroShell';
+import { AuthBanner, AuthScaffold } from '../../components/auth';
 import { InputField } from '../../components/InputField';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { useApp } from '../../context/AppContext';
 import { requestPasswordReset } from '../../services/authApi';
-import { colors, layout, radius, spacing, typography } from '../../theme';
+import { colors, fontFamilies, layout, radius, spacing, typography } from '../../theme';
 import { normalizeAuthError } from '../../utils/errorNormalization';
 
 export function ForgotPasswordScreen() {
@@ -18,6 +18,7 @@ export function ForgotPasswordScreen() {
 
   const [email, setEmail] = useState(passwordResetEmail || '');
   const [error, setError] = useState('');
+  const [fieldError, setFieldError] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [loading, setLoading] = useState(false);
   const isSubmittingRef = useRef(false);
@@ -28,13 +29,14 @@ export function ForgotPasswordScreen() {
   const submit = async () => {
     if (loading || isSubmittingRef.current) return;
     if (!isValidEmail) {
-      setError('Enter a valid email address.');
+      setFieldError('Enter a valid email address.');
       return;
     }
 
     isSubmittingRef.current = true;
     setLoading(true);
     setError('');
+    setFieldError('');
     try {
       await requestPasswordReset(normalizedEmail);
       setPasswordResetEmail(normalizedEmail);
@@ -49,7 +51,7 @@ export function ForgotPasswordScreen() {
   };
 
   return (
-    <AuthHeroShell
+    <AuthScaffold
       onBack={() => setAuthPhase('email')}
       backAccessibilityLabel="Back to email login"
       step={1}
@@ -57,8 +59,8 @@ export function ForgotPasswordScreen() {
       icon="key-outline"
       titleLine1="Recover your"
       titleAccent="password"
-      subtitle="Enter your email address and we'll send instructions to reset your password."
-      footer={(
+      subtitle="We'll email reset instructions if an account exists."
+      stickyFooter={(
         <PrimaryButton
           title="Send reset instructions"
           variant="lime"
@@ -76,6 +78,7 @@ export function ForgotPasswordScreen() {
         onChangeText={(value) => {
           setEmail(value.slice(0, 254));
           setError('');
+          setFieldError('');
           setConfirmation('');
         }}
         placeholder="you@example.com"
@@ -86,12 +89,21 @@ export function ForgotPasswordScreen() {
         textContentType="emailAddress"
         maxLength={254}
         returnKeyType="done"
+        error={fieldError}
+        onBlur={() => {
+          if (email.trim() && !isValidEmail) {
+            setFieldError('Enter a valid email address.');
+          }
+        }}
         onSubmitEditing={() => void submit()}
       />
 
-      <Text style={styles.helper}>
-        For your security, we never confirm whether an email address is registered.
-      </Text>
+      <View style={styles.secureHint}>
+        <Ionicons name="shield-checkmark-outline" size={12} color={colors.textSecondary} />
+        <Text style={styles.helper}>
+          For your security, we never confirm whether an email is registered.
+        </Text>
+      </View>
 
       {confirmation ? (
         <View style={styles.infoBox} accessibilityRole="alert">
@@ -101,17 +113,25 @@ export function ForgotPasswordScreen() {
       ) : null}
 
       {error ? (
-        <View style={styles.errorBox} accessibilityRole="alert">
-          <Ionicons name="alert-circle-outline" size={18} color={colors.expense} />
-          <Text style={styles.errorText}>{error}</Text>
-        </View>
+        <AuthBanner
+          kind="error"
+          message={error}
+          actionLabel="Retry"
+          onAction={() => void submit()}
+        />
       ) : null}
-    </AuthHeroShell>
+    </AuthScaffold>
   );
 }
 
 const styles = StyleSheet.create({
+  secureHint: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.xxs,
+  },
   helper: {
+    flex: 1,
     ...typography.caption,
     color: colors.textSecondary,
   },
@@ -129,21 +149,7 @@ const styles = StyleSheet.create({
     ...typography.captionMedium,
     color: colors.accentDark,
     flex: 1,
-  },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    backgroundColor: colors.dangerSoft,
-    borderWidth: 1,
-    borderColor: colors.dangerBorder,
-    borderRadius: radius.md,
-    padding: spacing.sm,
-  },
-  errorText: {
-    ...typography.caption,
-    color: colors.expense,
-    flex: 1,
+    fontFamily: fontFamilies.medium,
   },
   ctaButton: {
     minHeight: layout.buttonHeight,

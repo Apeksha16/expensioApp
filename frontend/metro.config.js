@@ -29,6 +29,10 @@ if (fs.existsSync(envFile)) {
 
 const config = getDefaultConfig(__dirname);
 
+// Expo defaults useWatchman to false when null; enable it so Fast Refresh
+// gets reliable file events via Watchman instead of the flaky Node fallback.
+config.resolver.useWatchman = true;
+
 // Strip dev-only harness and mock adapter from non-dev (release) bundles (F-03)
 const defaultResolveRequest = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {

@@ -1,4 +1,3 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useRef, useState } from 'react';
 import {
   Animated,
@@ -34,7 +33,6 @@ export function OnboardingScreen() {
   const isBudget = index === 2;
   const isDark = index === 0 || index === 3;
   const pageBackground = isBudget ? colors.surprise : isDark ? colors.heroBg : colors.heroCardBg;
-  const foreground = isDark ? colors.heroText : colors.accentDark;
 
   const goNext = () => {
     if (isLast) {
@@ -44,13 +42,6 @@ export function OnboardingScreen() {
     const next = index + 1;
     setIndex(next);
     listRef.current?.scrollToIndex({ index: next, animated: true });
-  };
-
-  const goBack = () => {
-    if (index === 0) return;
-    const prev = index - 1;
-    setIndex(prev);
-    listRef.current?.scrollToIndex({ index: prev, animated: true });
   };
 
   const onScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -82,24 +73,12 @@ export function OnboardingScreen() {
           tone={isDark ? 'lime' : 'forest'}
         />
         <View style={styles.topBar}>
-          {isLast ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Previous slide"
-              onPress={goBack}
-              hitSlop={10}
-              style={styles.iconBtn}
-            >
-              <Ionicons name="chevron-back" size={22} color={foreground} />
-            </Pressable>
-          ) : (
-            <View style={styles.brandLockup}>
-              <View style={styles.brandMark}>
-                <Text style={styles.brandMarkText}>e</Text>
-              </View>
-              <Text style={[styles.brandLight, !isDark && styles.brandDark]}>expensio</Text>
+          <View style={styles.brandLockup}>
+            <View style={styles.brandMark}>
+              <Text style={styles.brandMarkText}>e</Text>
             </View>
-          )}
+            <Text style={[styles.brandLight, !isDark && styles.brandDark]}>expensio</Text>
+          </View>
 
           {!isLast ? (
             <Pressable
@@ -210,12 +189,6 @@ const styles = StyleSheet.create({
   },
   brandDark: {
     color: colors.accentDark,
-  },
-  iconBtn: {
-    width: layout.headerButtonSize,
-    height: layout.headerButtonSize,
-    alignItems: 'flex-start',
-    justifyContent: 'center',
   },
   skipButton: {
     minWidth: layout.headerButtonSize,

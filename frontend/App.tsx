@@ -7,6 +7,7 @@ import { PlusJakartaSans_600SemiBold } from '@expo-google-fonts/plus-jakarta-san
 import { PlusJakartaSans_700Bold } from '@expo-google-fonts/plus-jakarta-sans/700Bold';
 import { PlusJakartaSans_800ExtraBold } from '@expo-google-fonts/plus-jakarta-sans/800ExtraBold';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ScreenStatusBar } from './src/components/ScreenStatusBar';
 import { AppProvider } from './src/context/AppContext';
@@ -34,10 +35,12 @@ export default function App() {
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
-        <AppProvider>
-          <ScreenStatusBar surface="light" />
-          <RootNavigator />
-        </AppProvider>
+        <KeyboardProvider navigationBarTranslucent>
+          <AppProvider>
+            <ScreenStatusBar surface="light" />
+            <RootNavigator />
+          </AppProvider>
+        </KeyboardProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

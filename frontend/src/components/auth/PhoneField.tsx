@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -8,10 +8,17 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { colors, fontFamilies, layout, radius, spacing, textInputTypography, typography } from '../../theme';
-import { FieldError } from '../FieldError';
-import { CountrySheet } from './CountrySheet';
+import {
+  authColors,
+  authLayout,
+  authSpacing,
+  authType,
+  fontFamilies,
+} from '../../auth/tokens';
 import type { CountryCode } from '../../types';
+import { textInputTypography, typography } from '../../theme';
+import { AuthValidCheck } from './AuthValidCheck';
+import { CountrySheet } from './CountrySheet';
 
 function IndiaFlag() {
   return (
@@ -23,6 +30,12 @@ function IndiaFlag() {
   );
 }
 
+function formatPhoneDisplay(dial: string, digits: string): string {
+  if (dial !== '+91') return digits;
+  if (digits.length <= 5) return digits;
+  return `${digits.slice(0, 5)} ${digits.slice(5)}`;
+}
+
 interface PhoneFieldProps {
   label?: string;
   dial: string;
@@ -31,6 +44,8 @@ interface PhoneFieldProps {
   error?: string;
   helper?: string;
   loading?: boolean;
+  /** Show trailing check when the number is ready to submit. */
+  showValidCheck?: boolean;
   onDialChange: (dial: string, country: CountryCode) => void;
   onPhoneChange: (value: string) => void;
   onSubmitEditing?: () => void;
@@ -38,7 +53,8 @@ interface PhoneFieldProps {
 }
 
 /**
- * Fused country selector + phone input in a single container (no nested borders).
+ * ONE fused phone container: flag + dial + chevron + number (no nested borders).
+ * Uses the native number pad only — never a custom keypad.
  */
 export function PhoneField({
   label = 'Mobile number',
@@ -48,14 +64,24 @@ export function PhoneField({
   error,
   helper,
   loading,
+  showValidCheck,
   onDialChange,
   onPhoneChange,
   onSubmitEditing,
   inputRef,
 }: PhoneFieldProps) {
   const [focused, setFocused] = useState(false);
+  const [touched, setTouched] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const country = selected;
+
+  const showError = Boolean(error && touched && !focused);
+  const displayValue = formatPhoneDisplay(dial, phone);
+
+  const handleBlur = useCallback(() => {
+    setFocused(false);
+    setTouched(true);
+  }, []);
 
   return (
     <View style={styles.wrap}>
@@ -69,51 +95,61 @@ export function PhoneField({
         style={[
           styles.field,
           focused && styles.fieldFocused,
-          error ? styles.fieldError : null,
+          showError && styles.fieldError,
         ]}
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Country code ${dial}${country ? `, ${country.name}` : ''}`}
-          accessibilityHint="Opens searchable country list"
-          disabled={loading}
-          onPress={() => setPickerOpen(true)}
-          style={({ pressed }) => [styles.countryBtn, pressed && styles.countryBtnPressed]}
-        >
-          {dial === '+91' ? <IndiaFlag /> : <Text style={styles.countryEmoji}>{country?.flag ?? '🌐'}</Text>}
-          <Text style={styles.dial}>{dial}</Text>
-          <Ionicons name="chevron-down" size={14} color={colors.accentDark} />
-        </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Country code ${dial}${country ? `, ${country.name}` : ''}`}
+            accessibilityHint="Opens searchable country list"
+            disabled={loading}
+            onPress={() => setPickerOpen(true)}
+            style={({ pressed }) => [styles.countryBtn, pressed && styles.countryBtnPressed]}
+          >
+            {dial === '+91' ? <IndiaFlag /> : <Text style={styles.countryEmoji}>{country?.flag ?? '🌐'}</Text>}
+            <Text style={styles.dial}>{dial}</Text>
+            <Ionicons name="chevron-down" size={14} color={authColors.deepGreen} />
+          </Pressable>
 
-        <View style={styles.divider} />
+          <View style={styles.divider} />
 
-        <TextInput
-          ref={inputRef}
-          accessibilityLabel="Mobile number"
-          accessibilityLabelledBy="phone-field-label"
-          value={phone}
-          onChangeText={onPhoneChange}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onSubmitEditing={onSubmitEditing}
-          editable={!loading}
-          keyboardType="number-pad"
-          autoComplete="tel"
-          textContentType="telephoneNumber"
-          maxLength={dial === '+91' ? 10 : 15}
-          autoCapitalize="none"
-          autoCorrect={false}
-          returnKeyType="done"
-          placeholder={dial === '+91' ? '9876543210' : 'Phone number'}
-          placeholderTextColor={colors.textTertiary}
-          textAlignVertical="center"
-          style={styles.input}
-          {...(Platform.OS === 'android' ? { includeFontPadding: false } : {})}
-        />
+          <TextInput
+            ref={inputRef}
+            accessibilityLabel="Mobile number"
+            accessibilityLabelledBy="phone-field-label"
+            value={displayValue}
+            onChangeText={onPhoneChange}
+            onFocus={() => setFocused(true)}
+            onBlur={handleBlur}
+            onSubmitEditing={onSubmitEditing}
+            editable={!loading}
+            keyboardType="number-pad"
+            keyboardAppearance="light"
+            autoComplete="tel"
+            textContentType="telephoneNumber"
+            maxLength={dial === '+91' ? 11 : 15}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="Enter mobile number"
+            placeholderTextColor={authColors.textSecondary}
+            textAlignVertical="center"
+            style={styles.input}
+            {...(Platform.OS === 'android' ? { includeFontPadding: false } : {})}
+          />
+
+          <AuthValidCheck
+            visible={Boolean(showValidCheck) && !showError}
+            accessibilityLabel="Valid mobile number"
+          />
       </View>
 
-      {error ? (
-        <FieldError message={error} />
+      {showError ? (
+        <View style={styles.errorRow} accessibilityRole="alert">
+          <Ionicons name="alert-circle" size={14} color={authColors.error} />
+          <Text maxFontSizeMultiplier={1.3} numberOfLines={2} style={styles.errorText}>
+            {error}
+          </Text>
+        </View>
       ) : helper ? (
         <Text style={styles.helper} numberOfLines={2}>
           {helper}
@@ -135,36 +171,36 @@ export function PhoneField({
 
 const styles = StyleSheet.create({
   wrap: {
-    gap: spacing.xxs,
+    gap: authSpacing.xxs,
   },
   label: {
-    ...typography.captionMedium,
-    color: colors.accentDark,
+    ...authType.label,
+    color: authColors.deepGreen,
     fontFamily: fontFamilies.bold,
   },
   field: {
-    height: layout.inputHeight,
-    borderRadius: radius.input,
-    borderWidth: 1.5,
-    borderColor: colors.controlBorder,
-    backgroundColor: colors.surface,
+    height: authLayout.fieldHeight,
+    borderRadius: authLayout.fieldRadius,
+    borderWidth: 1,
+    borderColor: authColors.border,
+    backgroundColor: authColors.white,
     flexDirection: 'row',
     alignItems: 'center',
+    paddingRight: authSpacing.sm,
   },
   fieldFocused: {
-    borderColor: colors.focusRingOnCream,
-    borderWidth: layout.focusRingWidth,
+    borderColor: authColors.focusBorder,
   },
   fieldError: {
-    borderColor: colors.error,
+    borderColor: authColors.error,
   },
   countryBtn: {
     height: '100%',
-    minWidth: layout.touchTarget,
-    paddingHorizontal: spacing.sm,
+    minWidth: authLayout.hit,
+    paddingHorizontal: authSpacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xxs,
+    gap: authSpacing.xxs,
   },
   countryBtnPressed: {
     opacity: 0.75,
@@ -172,38 +208,49 @@ const styles = StyleSheet.create({
   divider: {
     width: StyleSheet.hairlineWidth,
     alignSelf: 'stretch',
-    marginVertical: spacing.sm,
-    backgroundColor: colors.border,
+    marginVertical: authSpacing.sm,
+    backgroundColor: authColors.border,
   },
   flag: {
     width: 20,
     height: 20,
-    borderRadius: radius.full,
+    borderRadius: 999,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: authColors.border,
   },
-  flagSaffron: { flex: 1, backgroundColor: colors.unexpected },
-  flagWhite: { flex: 1, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center' },
-  flagGreen: { flex: 1, backgroundColor: colors.income },
-  flagWheel: { width: 6, height: 6, borderRadius: radius.full, borderWidth: 1, borderColor: colors.toneSlateFg },
+  flagSaffron: { flex: 1, backgroundColor: '#F4A261' },
+  flagWhite: { flex: 1, backgroundColor: authColors.white, alignItems: 'center', justifyContent: 'center' },
+  flagGreen: { flex: 1, backgroundColor: '#1D6A42' },
+  flagWheel: { width: 6, height: 6, borderRadius: 999, borderWidth: 1, borderColor: '#2C4257' },
   countryEmoji: { fontSize: 18, lineHeight: 22 },
   dial: {
-    ...typography.captionMedium,
-    color: colors.accentDark,
+    ...authType.label,
+    color: authColors.deepGreen,
     fontFamily: fontFamilies.bold,
   },
   input: {
     flex: 1,
     minWidth: 0,
     height: '100%',
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: authSpacing.md,
     paddingVertical: 0,
-    color: colors.accentDark,
-    ...textInputTypography(typography.h3),
+    color: authColors.textPrimary,
+    ...textInputTypography(typography.body),
+  },
+  errorRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: authSpacing.xxs,
+  },
+  errorText: {
+    flex: 1,
+    ...authType.caption,
+    lineHeight: 18,
+    color: authColors.error,
   },
   helper: {
-    ...typography.caption,
-    color: colors.textSecondary,
+    ...authType.caption,
+    color: authColors.textSecondary,
   },
 });

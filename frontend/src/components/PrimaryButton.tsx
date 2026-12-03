@@ -58,7 +58,19 @@ export function PrimaryButton({
   const isGhost = variant === 'ghost';
   const isDarkSurface = surface === 'dark';
   const [showSuccess, setShowSuccess] = useState(false);
+  const [pressLocked, setPressLocked] = useState(false);
+  const loadingRef = useRef(Boolean(loading));
   const successScale = useRef(new Animated.Value(1)).current;
+
+  loadingRef.current = Boolean(loading);
+
+  useEffect(() => {
+    if (loading) {
+      setPressLocked(true);
+      return;
+    }
+    setPressLocked(false);
+  }, [loading]);
 
   useEffect(() => {
     if (!success) {
@@ -103,22 +115,27 @@ export function PrimaryButton({
         : colors.accent;
 
   const disabledTextColor = isDarkSurface ? colors.heroButtonDisabledText : colors.disabledText;
-  const isDisabled = Boolean(disabled || loading || showSuccess);
+  const isDisabled = Boolean(disabled || loading || showSuccess || pressLocked);
 
   return (
     <Animated.View style={{ transform: [{ scale: successScale }] }}>
       <Pressable
         onPress={() => {
+          if (isDisabled) return;
+          setPressLocked(true);
           triggerLightHaptic();
           onPress();
+          queueMicrotask(() => {
+            if (!loadingRef.current) setPressLocked(false);
+          });
         }}
         disabled={isDisabled}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel ?? title}
         accessibilityHint={accessibilityHint}
         accessibilityState={{
-          disabled: Boolean(disabled || loading),
-          busy: Boolean(loading),
+          disabled: Boolean(disabled || loading || pressLocked),
+          busy: Boolean(loading || pressLocked),
           ...accessibilityState,
         }}
         style={({ pressed }) => [

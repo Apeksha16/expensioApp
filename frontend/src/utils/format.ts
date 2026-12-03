@@ -11,14 +11,21 @@ export function formatINR(amount: number, compact = false): string {
   }).format(amount);
 }
 
+/** Whole-rupee amount fields (income, cash, savings, etc.). */
+export const MAX_AMOUNT_DIGITS = 8;
+
+function amountDigits(value: string): string {
+  return value.replace(/[^\d]/g, '').slice(0, MAX_AMOUNT_DIGITS);
+}
+
 export function formatINRInput(value: string): string {
-  const digits = value.replace(/[^\d]/g, '');
+  const digits = amountDigits(value);
   if (!digits) return '';
   return new Intl.NumberFormat('en-IN').format(Number(digits));
 }
 
 export function parseINRInput(value: string): number {
-  const digits = value.replace(/[^\d]/g, '');
+  const digits = amountDigits(value);
   return digits ? Number(digits) : 0;
 }
 

@@ -1,81 +1,91 @@
-# Auth Flow Redesign — Design Notes
+# Auth UI Rewrite — Design Notes
 
-Stack: **Expo 58 / React Native 0.88 / React Navigation 7** · Theme: `src/theme` · Icons: Ionicons · Fonts: Plus Jakarta Sans
+Branch: `auth-ui-rewrite` · Stack: Expo 58 / RN 0.88 / Reanimated 4.7 / react-native-keyboard-controller 1.22 · Fonts: Plus Jakarta Sans · Logic contract: `LOGIC_CONTRACT.md`
+
+## Decisions (locked without asking)
+
+1. **CTA style:** deep green fill (`#0C3D2C`) + lime text (`#C6F36B`) on the cream sheet — one style everywhere in auth.
+2. **Login ↔ Sign up** uses the top-bar right action (not a segmented toggle). Navigation behaviour preserved via `setEmailAuthMode`.
+3. **Sign-up is 2 UI steps** (name+email → password+confirm); final step calls the same `authenticateEmail(..., 'register', name)` + `beginVerification` payload as before.
+4. **Progress** only when `totalSteps >= 2` — never “Step 1 of 1”. Visible label hidden (segmented bar + a11y only) to cut top clutter.
+5. **No decorative arcs/circles/blur** on shared auth chrome; one static lime radial glow ≤8% opacity in the header via `LinearGradient`.
+6. **Floating Done accessory removed**; CTA is the submit action. **Native keypad only** — never ship a custom digit pad; `PhoneField` / OTP use system `number-pad` / `number-pad`-class keyboards.
+7. **Hero marks** are premium **useAnimations** MIT Lottie icons (vendored + recolored lime/forest under `assets/lottie/auth/`), rendered by `AuthLottieIcon` via `lottie-react-native`. Paused on Reduce Motion. SVG `AuthHeroMotion` retired.
+8. **Phone legal copy** lives under the CTA in the footer — not as a centered focal block in the cream sheet.
+9. **All form auth screens use `density="hero"`** (AuthScaffold defaults): tall green hero with title/subtitle + large centered Lottie (`authLayout.heroLottie = 280`); cream sheet hugs form (`sheetFit="content"`); `heroCollapse="extra"` so only the Lottie collapses when the keyboard opens; `footerMode="attach"`.
+10. **Mobile sign-in** uses centered `AuthLottieIcon kind="phone"` at 280px — premium icon (not illustration). No Secure/Instant/Private chips.
 
 ## Screen checklist
 
-- [x] **Auth entry / welcome gate** (`AuthEntryScreen`) — padding + typography aligned to new tokens; Google CTA restyled via shared `PrimaryButton` (no new providers)
-- [x] **Phone sign-in** (`MobileLoginScreen`) — step 1 of 2, sticky “Send code”, fused `PhoneField`, searchable country sheet, terms links, “Use email instead”
-- [x] **OTP verification** (`OtpScreen`) — step 2 of 2, boxed OTP, shake + haptic on error, auto-submit on 6th digit, sticky “Verify”, resend toast, masked chip + edit
-- [x] **Email login** (`EmailAuthScreen` · Log in tab) — hero segmented control above card, sticky “Log in”, forgot link, “Continue with phone”
-- [x] **Email sign-up** (`EmailAuthScreen` · Sign up tab) — same shell, strength meter, confirm password (required by existing logic), sticky “Create account”
-- [x] **Forgot password** (`ForgotPasswordScreen`) — step 1 of 2, sticky CTA, security microcopy, retry banner
-- [x] **Reset password** (`ResetPasswordScreen`) — step 2 of 2, code/token segmented control on dark bg, strength meter, sticky CTA
-- [x] **Terms / Privacy** — existing `LegalDocumentSheet` unchanged (tappable links from entry + phone)
-- [x] **Loading / disabled / error / success CTA states** — `PrimaryButton` keeps label + spinner; optional success check; disabled until valid
-- [x] **Profile setup progress** — `ScreenHeader` now uses shared `AuthProgress` (“Step n of N”)
+- [x] Phone sign-in (`MobileLoginScreen`) — hero + phone Lottie, fused PhoneField, Terms/Privacy, “Use email”, Send code →
+- [x] OTP (`OtpScreen`) — hero + mail/otp Lottie, 6 boxes, auto-submit kept, resend timer, right “Edit number/email”, Verify CTA
+- [x] Email login — hero + lock Lottie, right “Sign up”, forgot link, or + Continue with phone
+- [x] Sign-up step 1 — hero + userPlus Lottie, name + email, Continue
+- [x] Sign-up step 2 — hero + lock Lottie, password + confirm + StrengthBar, Create account
+- [x] Forgot password — hero + key Lottie, step 1 of 2
+- [x] Reset password — hero + shield Lottie, step 2 of 2, cream mode tabs (otp | token), StrengthBar
+- [x] Auth entry — centered activity Lottie hero (product card stack removed); Google/mobile/email logic unchanged
+- [x] Onboarding — same Lottie family (lime on dark slides, forest on light/lime slides)
+- [x] Terms/Privacy — existing `LegalDocumentSheet`
+- [x] Loading / error banners with Retry
 
-## Tokens added / refined (`src/theme/index.ts`)
+## Tokens (`src/auth/tokens.ts`)
 
-| Token | Change |
+| Token | Value |
 | --- | --- |
-| `layout.screenMargin` | 20 → **24** |
-| `layout.headerButtonSize` | 44 → **48** (min touch target) |
-| `layout.iconTileSize` | 52 → **48** |
-| `layout.iconSize` / `iconStroke` | 24 / 1.75 |
-| `layout.otpBox*` / `touchTarget` / `focusRingWidth` | new |
-| `radius.input` | **16** |
-| `motion.fast/base/slow` | 150 / 200 / 250 |
-| `typography.display` | **32/36**; added `title` **24/30**; body lineHeight **24** |
-| Colors | `focusRing`, `focusRingOnCream`, `error`, `errorOnDark`, `surfaceInnerBorder`, `stickyBarBg/Border` |
+| Colors | deepGreen, lime, cream, focus ring/border, error — from theme |
+| Field / CTA / top bar | 52 / 56 / 56 |
+| Sheet radius | 32 |
+| Hero Lottie | 280 |
+| OTP boxes | 48×56, gap 10 |
+| Motion | collapse 200ms, press 150ms, ease-out |
+| Spacing | 4/8 grid via theme.spacing |
 
-Screens use tokens only — no hardcoded hex/font sizes in auth screens.
+Screens import auth tokens only — no hardcoded hex/sizes in auth screens.
 
-## Shared components (`src/components/auth/`)
+## Components (`src/components/auth/`)
 
-| Component | Role |
+AuthScaffold, AuthTopBar, AuthHero, AuthProgress, AuthLottieIcon, Field, PasswordField, PhoneField, CountrySheet, OtpInput, PrimaryButton, SecondaryButton, TextButton, StrengthBar, Banner, AuthDivider — exported from `index.ts`. Depends on `lottie-react-native` (native rebuild / pod install required after add).
+
+Controllers: `src/auth/hooks/use{Phone,Otp,Login,Signup,ForgotPassword,ResetPassword}Controller.ts`.
+
+## Lottie set
+
+[useAnimations](https://useanimations.com/) MIT icons — see `assets/lottie/auth/README.md`.
+
+| Screen | Kind |
 | --- | --- |
-| `AuthScaffold` | Safe area, decoration, keyboard height tracking, scroll, collapsing hero, **sticky CTA bar above keyboard** |
-| `AuthHeader` | 48px back + `AuthProgress` |
-| `AuthProgress` | Animated segmented bar + “Step n of N” (a11y + visible) |
-| `AuthHero` | Icon tile + lime-highlighted headline; collapses to one-line title when keyboard open |
-| `PhoneField` + `CountrySheet` | Single-border phone input; searchable bottom sheet |
-| `AuthDivider` / `AuthBanner` | Or-divider; inline error/success with Retry |
-| Index | `src/components/auth/index.ts` |
+| Auth entry | `activity` |
+| Mobile | `phone` |
+| Email login | `lock` |
+| Signup 1 / 2 | `userPlus` / `lock` |
+| OTP mobile / email | `otp` (message-square) / `mail` |
+| Forgot / Reset | `key` / `shield` |
 
-Upgraded in place: `PrimaryButton` (loading keeps label, pressed scale 0.98 + light haptic, success check), `OtpInput` (48×56 boxes, lime ring, shake), `InputField` (focus ring + `radius.input`), `SegmentedControl` (`hero` variant), `FieldError` (icon + color), `ScreenHeader` → `AuthProgress`.
+## Keyboard approach
 
-`AuthHeroShell` is a deprecated re-export of `AuthScaffold`.
+- `KeyboardProvider` at app root.
+- **One** avoidance path: `KeyboardAwareScrollView` + `KeyboardStickyView` (footer in-flow, solid cream — not an overlay).
+- Hero collapse via `useKeyboardHandler` + Reanimated shared values on the UI thread (not JS layout state).
+- `keyboardShouldPersistTaps="handled"`, `keyboardDismissMode="interactive"`.
+- Footer drops home-indicator inset while keyboard is open (no gap above keyboard).
+- Cream continues under translucent keyboard (`KeyboardEffects rounded={false}`) — no green wedges.
 
-## Key UX decisions
+## Characterization tests
 
-1. **Sticky CTA above keyboard** — Keyboard listeners pad a fixed bottom bar (not `KeyboardAvoidingView` alone). Content scrolls behind it; hero collapses so SE-class heights stay usable.
-2. **Login | Sign up** lives on the dark background (`variant="hero"`), above the cream card. Back always returns to the previous auth step (entry), never switches tabs.
-3. **Buttons stay pill (`radius.full`)** everywhere for consistency with the existing brand.
-4. **Confirm password kept** — existing signup API/validation requires it.
-5. **Country list** — reused existing 5-country dataset with search UI ready for expansion.
-6. **OTP auto-submit** retained; sticky Verify remains for accessibility.
-7. **Resend** confirms via existing `showToast` success toast.
+`tests/authLogicContract.test.mjs` locks validators + request payload builders. Screens must not break controller wiring.
 
-## Minimal logic changes
+## Deviations (minimal)
 
-- OTP / reset **resend success toast** (`showToast('success', …)`).
-- Email form: **inline validation on blur** for name/email (submit rules unchanged).
-- OTP error copy fallback: “That code didn't match. Try again.”
-- Light haptic on primary press; error haptic + shake on OTP mismatch (already cleared digits + refocus).
+1. Reset password still shows credential mode + two password fields on one screen (existing flow); may need scroll on SE + Dynamic Type 200% — sheet scrolls by design.
+2. Auth entry keeps full-bleed deep green (no cream sheet) with centered Lottie + CTAs.
+3. Shared `InputField` / `PrimaryButton` / `OtpInput` retained for non-auth screens; auth uses its own copies.
+4. Profile setup (4 steps) uses the same `AuthScaffold` + `AuthHeroVisual` journey as auth — deep-green hero, cream sheet, auth CTA — so signup → setup → dashboard feels continuous.
 
-No API, route, analytics, or validation-policy changes.
+## Removed
 
-## Verification
-
-- `npx tsc --noEmit` — clean
-- `npm run lint` — 0 new errors (pre-existing warnings elsewhere)
-- Tests: F-17 updated for `screenMargin: 24`. F-06 AuthEntry Google test fails on missing `expo-modules-core` declaration in this environment (pre-existing; AuthEntry Google wiring unchanged)
-
-## Known follow-ups
-
-- Wire scroll-into-view of the focused field above the sticky bar on Android when Dynamic Type is maxed
-- Caps-lock hint when/if RN exposes a reliable signal on both platforms
-- Expand `countryCodes` beyond the current 5 entries
-- Optional biometric unlock affordance once session APIs support it
-- Remove `AuthHeroShell` re-export after any external imports are gone
+- Decorative ring/arc AuthScaffold background
+- `AuthHeroShell`, `KeyboardDoneAccessory`
+- Auth-only `PasswordRequirements` checklist + `CollapsibleSection` (replaced by StrengthBar + steps)
+- SVG `AuthHeroMotion` and illustration Lottie `mobile-auth.json`
+- Auth entry product-card / RollingCurrency stack

@@ -1,5 +1,6 @@
 // =============================================================================
-// Dev-only redacted logger (no-op in production builds)
+// Dev-only logger (no-op in production builds).
+// redactSensitiveData remains available for tests / explicit call sites.
 // =============================================================================
 
 const runtimeGlobal = globalThis as {
@@ -58,8 +59,9 @@ export const logger = {
   debug(message: string, payload?: unknown): void {
     if (!isDevRuntime) return;
     if (payload !== undefined) {
+      // Dev console shows real payloads so local debugging is useful.
       // eslint-disable-next-line no-console
-      console.log(message, redactSensitiveData(payload));
+      console.log(message, payload);
     } else {
       // eslint-disable-next-line no-console
       console.log(message);
@@ -69,7 +71,7 @@ export const logger = {
     if (!isDevRuntime) return;
     if (payload !== undefined) {
       // eslint-disable-next-line no-console
-      console.warn(message, redactSensitiveData(payload));
+      console.warn(message, payload);
     } else {
       // eslint-disable-next-line no-console
       console.warn(message);
@@ -79,7 +81,7 @@ export const logger = {
     if (!isDevRuntime) return;
     if (payload !== undefined) {
       // eslint-disable-next-line no-console
-      console.error(message, redactSensitiveData(payload));
+      console.error(message, payload);
     } else {
       // eslint-disable-next-line no-console
       console.error(message);

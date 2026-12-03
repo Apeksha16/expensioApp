@@ -12,6 +12,8 @@
     "rootDir": "src"
   },
   "include": [
+    "src/auth/**/*.ts",
+    "src/auth/**/*.tsx",
     "src/utils/**/*.ts",
     "src/components/**/*.tsx",
     "src/components/**/*.ts",

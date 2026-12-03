@@ -1,181 +1,376 @@
-import type { ComponentProps } from 'react';
-import React, { useEffect, useState } from 'react';
-import type Ionicons from '@expo/vector-icons/Ionicons';
+import React, { useEffect } from 'react';
+import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { LinearGradient } from 'expo-linear-gradient';
 import {
-  Keyboard,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  View,
-  type LayoutChangeEvent,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from 'react-native';
+  KEYBOARD_HAS_ROUNDED_CORNERS,
+  KeyboardAwareScrollView,
+  KeyboardEffects,
+  KeyboardStickyView,
+  useKeyboardHandler,
+  useKeyboardState,
+  useReanimatedKeyboardAnimation,
+} from 'react-native-keyboard-controller';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, layout, radius, shadows, spacing } from '../../theme';
+import {
+  authColors,
+  authLayout,
+  authMotion,
+  authSpacing,
+} from '../../auth/tokens';
 import { ScreenStatusBar } from '../ScreenStatusBar';
-import { AuthHeader } from './AuthHeader';
 import { AuthHero } from './AuthHero';
+import { AuthTopBar } from './AuthTopBar';
+import { SheetIntro } from './SheetIntro';
 
-type IconName = ComponentProps<typeof Ionicons>['name'];
+interface RightAction {
+  label: string;
+  onPress: () => void;
+  a11yLabel?: string;
+}
 
 interface AuthScaffoldProps {
   onBack?: () => void;
+  backA11yLabel?: string;
+  /** @deprecated Prefer backA11yLabel */
   backAccessibilityLabel?: string;
   step?: number;
   totalSteps?: number;
-  showProgressLabel?: boolean;
-  icon?: IconName;
+  rightAction?: RightAction;
   titleLine1: string;
   titleAccent?: string;
   subtitle?: string;
-  heroExtra?: React.ReactNode;
-  /** Content pinned above the cream card on the dark background (e.g. Log in | Sign up). */
-  topSlot?: React.ReactNode;
   children: React.ReactNode;
-  /** Content below the cream card (terms, secondary links) — scrolls with the form. */
-  belowCard?: React.ReactNode;
-  /** Sticky primary CTA bar pinned above the keyboard. */
+  footer?: React.ReactNode;
+  /** @deprecated Prefer footer */
   stickyFooter?: React.ReactNode;
-  /** Soften card chrome when the form is very short. */
-  cardStyle?: object;
+  sheetExtra?: React.ReactNode;
+  /** @deprecated Prefer sheetExtra */
+  belowCard?: React.ReactNode;
+  topSlot?: React.ReactNode;
+  /** Large centered AuthLottieIcon (or other decorative hero content). */
+  heroExtra?: React.ReactNode;
+  /**
+   * compact — slim green top bar; title in cream sheet.
+   * hero (default) — taller green AuthHero + centered Lottie.
+   */
+  density?: 'compact' | 'hero';
+  /**
+   * full — collapse entire hero (legacy).
+   * extra (default) — keep title/subtitle; only collapse heroExtra.
+   */
+  heroCollapse?: 'full' | 'extra';
+  /**
+   * fill — cream sheet expands to fill leftover height.
+   * content (default) — sheet hugs form height; green hero absorbs remaining space.
+   */
+  sheetFit?: 'fill' | 'content';
+  /**
+   * dock — CTA pinned to sheet bottom (good for multi-field).
+   * attach (default) — CTA sits directly under the form; still sticky above keyboard.
+   */
+  footerMode?: 'dock' | 'attach';
+  /**
+   * When true (API in flight), block back press, swipe-back, and top-bar actions
+   * until the request finishes and navigation completes.
+   */
+  busy?: boolean;
 }
 
 /**
- * Auth layout: safe areas, keyboard-aware scroll, collapsing hero, and a sticky
- * CTA bar that stays visible above the keyboard on every device size.
+ * iOS 26 rounded keyboards leave a visual gap above the frame; pull sticky
+ * content into that band so the cream sheet meets the keyboard edge.
+ */
+const STICKY_OPENED_OFFSET = KEYBOARD_HAS_ROUNDED_CORNERS ? -11 : 0;
+const STICKY_OFFSET = { closed: 0, opened: STICKY_OPENED_OFFSET } as const;
+
+/**
+ * Auth keyboard system — ONE avoidance path:
+ * KeyboardAwareScrollView + KeyboardStickyView (never KeyboardAvoidingView).
+ * Cream always continues under the translucent keyboard (no green wedges).
  */
 export function AuthScaffold({
   onBack,
+  backA11yLabel,
   backAccessibilityLabel,
   step,
   totalSteps,
-  showProgressLabel = true,
-  icon,
+  rightAction,
   titleLine1,
   titleAccent,
   subtitle,
-  heroExtra,
-  topSlot,
   children,
-  belowCard,
+  footer,
   stickyFooter,
-  cardStyle,
+  sheetExtra,
+  belowCard,
+  topSlot,
+  heroExtra,
+  density = 'hero',
+  heroCollapse = 'extra',
+  sheetFit = 'content',
+  footerMode = 'attach',
+  busy = false,
 }: AuthScaffoldProps) {
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const [stickyHeight, setStickyHeight] = useState(0);
-  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
+  const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
+  const collapseProgress = useSharedValue(0);
+  const reduceMotion = useSharedValue(0);
+
+  const resolvedBackLabel = backA11yLabel ?? backAccessibilityLabel ?? 'Go back';
+
+  // Lock swipe-back / interactive pop while an auth API request is in flight.
+  useEffect(() => {
+    navigation.setOptions({
+      gestureEnabled: !busy,
+      fullScreenGestureEnabled: !busy,
+    });
+  }, [busy, navigation]);
+
+  // Block hardware back / swipe GO_BACK while busy. Allow PUSH/REPLACE/POP
+  // from auth-phase sync so successful API navigations still complete.
+  useEffect(() => {
+    if (!busy) return undefined;
+    const unsubscribe = navigation.addListener('beforeRemove', (event) => {
+      const actionType = event.data.action.type;
+      if (actionType === 'GO_BACK' || actionType === 'POP_TO_TOP') {
+        event.preventDefault();
+      }
+    });
+    return unsubscribe;
+  }, [busy, navigation]);
+  const resolvedFooter = footer ?? stickyFooter;
+  const resolvedSheetExtra = sheetExtra ?? belowCard;
+  const isCompact = density === 'compact';
+  const keepHeroTitle = !isCompact && heroCollapse === 'extra';
+  const sheetHugsContent = sheetFit === 'content';
+  const attachFooter = footerMode === 'attach' && Boolean(resolvedFooter);
 
   useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, (event) => {
-      setKeyboardHeight(event.endCoordinates?.height ?? 0);
-      setKeyboardOpen(true);
-    });
-    const hideSub = Keyboard.addListener(hideEvent, () => {
-      setKeyboardHeight(0);
-      setKeyboardOpen(false);
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) reduceMotion.value = enabled ? 1 : 0;
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (enabled) => {
+      reduceMotion.value = enabled ? 1 : 0;
     });
     return () => {
-      showSub.remove();
-      hideSub.remove();
+      mounted = false;
+      sub?.remove?.();
     };
-  }, []);
+  }, [reduceMotion]);
 
-  const onStickyLayout = (event: LayoutChangeEvent) => {
-    const next = Math.round(event.nativeEvent.layout.height);
-    if (next > 0 && next !== stickyHeight) setStickyHeight(next);
+  useKeyboardHandler(
+    {
+      onStart: (e) => {
+        'worklet';
+        const open = e.height > 0;
+        if (reduceMotion.value) {
+          collapseProgress.value = open ? 1 : 0;
+          return;
+        }
+        collapseProgress.value = withTiming(open ? 1 : 0, {
+          duration: authMotion.collapse,
+          easing: Easing.out(Easing.cubic),
+        });
+      },
+      onEnd: (e) => {
+        'worklet';
+        const open = e.height > 0;
+        if (reduceMotion.value) {
+          collapseProgress.value = open ? 1 : 0;
+          return;
+        }
+        collapseProgress.value = withTiming(open ? 1 : 0, {
+          duration: authMotion.collapse,
+          easing: Easing.out(Easing.cubic),
+        });
+      },
+    },
+    [],
+  );
+
+  /**
+   * Fixed cream band pinned to the screen bottom. Height tracks keyboard on the
+   * UI thread so when the sticky sheet lifts, green never peeks through.
+   */
+  const underKeyboardCreamStyle = useAnimatedStyle(() => ({
+    height: Math.max(-keyboardHeight.value, 0),
+  }));
+
+  const showProgress =
+    typeof step === 'number'
+    && typeof totalSteps === 'number'
+    && totalSteps >= 2;
+
+  const footerPadding = {
+    paddingBottom: keyboardVisible
+      ? authSpacing.sm
+      : Math.max(insets.bottom, authSpacing.sm),
   };
 
-  const stickyBottom = keyboardHeight > 0
-    ? keyboardHeight
-    : Math.max(insets.bottom, spacing.sm);
-  const scrollBottomPad = (stickyFooter ? stickyHeight + spacing.md : spacing.lg)
-    + (keyboardHeight > 0 ? 0 : Math.max(insets.bottom - spacing.sm, 0));
+  const tightAttach = attachFooter && sheetHugsContent;
 
-  const handleScrollBeginDrag = (_event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    // Interactive dismiss is handled by keyboardDismissMode; this keeps Android consistent.
-    if (Platform.OS === 'android' && keyboardOpen) {
-      Keyboard.dismiss();
-    }
-  };
+  const footerNode = resolvedFooter ? (
+    <View
+      style={[
+        styles.footer,
+        attachFooter ? styles.footerInFlow : styles.footerDocked,
+        tightAttach && styles.footerTight,
+        attachFooter
+          ? {
+              paddingBottom: keyboardVisible
+                ? 0
+                : Math.max(insets.bottom, authSpacing.sm),
+            }
+          : footerPadding,
+      ]}
+    >
+      {resolvedFooter}
+    </View>
+  ) : null;
 
-  return (
-    <View style={styles.screen}>
-      <ScreenStatusBar surface="dark" />
-      <View pointerEvents="none" style={styles.decoration}>
-        <View style={styles.glow} />
-        <View style={styles.outerRing} />
-        <View style={styles.middleRing} />
-        <View style={styles.innerDisc} />
-      </View>
-
-      <View
-        style={[
-          styles.frame,
-          {
-            paddingTop: insets.top + spacing.xs,
-            paddingHorizontal: layout.screenMargin,
-          },
+  const sheetBody = (
+    <View
+      style={[
+        styles.sheet,
+        sheetHugsContent ? styles.sheetContentFit : styles.sheetFill,
+      ]}
+    >
+      <KeyboardAwareScrollView
+        style={sheetHugsContent ? styles.scrollHug : styles.scrollDock}
+        contentContainerStyle={[
+          attachFooter ? styles.scrollContentAttach : styles.scrollContent,
+          sheetHugsContent && styles.scrollContentHug,
+          sheetHugsContent && keyboardVisible && styles.scrollContentHugKeyboard,
         ]}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        showsVerticalScrollIndicator={false}
+        // Content-fit sheets already lift with KeyboardStickyView — aware insets
+        // would double-count keyboard height and leave a huge empty cream band.
+        enabled={!sheetHugsContent}
+        bottomOffset={
+          sheetHugsContent
+            ? 0
+            : resolvedFooter
+              ? (attachFooter ? authSpacing.lg : authLayout.ctaHeight + authSpacing.xl)
+              : authSpacing.lg
+        }
+        extraKeyboardSpace={0}
+        bounces={false}
+        scrollEnabled={!sheetHugsContent || keyboardVisible}
       >
-        <AuthHeader
-          onBack={onBack}
-          backAccessibilityLabel={backAccessibilityLabel}
-          step={step}
-          totalSteps={totalSteps}
-          showProgressLabel={showProgressLabel}
-        />
-
-        <ScrollView
-          bounces
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-          showsVerticalScrollIndicator={false}
-          onScrollBeginDrag={handleScrollBeginDrag}
-          contentContainerStyle={[
-            styles.scrollContent,
-            { paddingBottom: scrollBottomPad },
-          ]}
-        >
-          <AuthHero
-            icon={icon}
+        {isCompact ? (
+          <SheetIntro
             titleLine1={titleLine1}
             titleAccent={titleAccent}
             subtitle={subtitle}
             extra={heroExtra}
-            compact={keyboardOpen}
+            collapseProgress={collapseProgress}
           />
-
-          {topSlot ? <View style={styles.topSlot}>{topSlot}</View> : null}
-
-          <View
-            style={[styles.card, cardStyle]}
-            accessibilityLabel={titleAccent ? `${titleLine1} ${titleAccent}` : titleLine1}
-          >
-            {children}
+        ) : null}
+        {topSlot ? <View style={styles.topSlot}>{topSlot}</View> : null}
+        {children}
+        {resolvedSheetExtra ? (
+          <View style={styles.sheetExtra}>{resolvedSheetExtra}</View>
+        ) : null}
+        {attachFooter ? (
+          <View style={[styles.attachFooter, tightAttach && styles.attachFooterTight]}>
+            {footerNode}
           </View>
+        ) : !sheetHugsContent ? (
+          <View style={styles.flexPad} />
+        ) : null}
+      </KeyboardAwareScrollView>
 
-          {belowCard ? <View style={styles.belowCard}>{belowCard}</View> : null}
-        </ScrollView>
+      {!attachFooter && footerNode ? (
+        <KeyboardStickyView offset={STICKY_OFFSET}>
+          {footerNode}
+        </KeyboardStickyView>
+      ) : null}
+    </View>
+  );
+
+  return (
+    <View style={styles.screen}>
+      <ScreenStatusBar surface="dark" />
+
+      <View
+        style={[
+          styles.headerZone,
+          isCompact && styles.headerZoneCompact,
+          sheetHugsContent && styles.headerZoneGrow,
+          { paddingTop: insets.top },
+        ]}
+      >
+        {!isCompact ? (
+          <View pointerEvents="none" style={styles.glowWrap}>
+            <LinearGradient
+              colors={[authColors.glowLime, 'transparent']}
+              start={{ x: 0.15, y: 0 }}
+              end={{ x: 0.85, y: 1 }}
+              style={styles.glow}
+            />
+          </View>
+        ) : null}
+
+        <View style={[styles.headerInner, sheetHugsContent && styles.headerInnerGrow]}>
+          <AuthTopBar
+            onBack={onBack}
+            backA11yLabel={resolvedBackLabel}
+            backDisabled={busy}
+            step={showProgress ? step : undefined}
+            totalSteps={showProgress ? totalSteps : undefined}
+            rightAction={rightAction}
+            compactTitle={keepHeroTitle ? undefined : titleLine1}
+            compactAccent={keepHeroTitle ? undefined : titleAccent}
+            collapseProgress={collapseProgress}
+          />
+          {!isCompact ? (
+            <AuthHero
+              titleLine1={titleLine1}
+              titleAccent={titleAccent}
+              subtitle={subtitle}
+              extra={heroExtra}
+              collapseMode={heroCollapse}
+              collapseProgress={collapseProgress}
+            />
+          ) : null}
+        </View>
       </View>
 
-      {stickyFooter ? (
-        <View
-          onLayout={onStickyLayout}
-          style={[
-            styles.stickyBar,
-            {
-              bottom: stickyBottom,
-              paddingBottom: keyboardHeight > 0 ? spacing.sm : Math.max(insets.bottom, spacing.sm),
-            },
-          ]}
-        >
-          <View style={styles.stickyInner}>{stickyFooter}</View>
-        </View>
-      ) : null}
+      {/* Cream underlay behind the keyboard — must sit under the sheet in z-order. */}
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.underKeyboardCream, underKeyboardCreamStyle]}
+      />
+
+      {sheetHugsContent ? (
+        <KeyboardStickyView offset={STICKY_OFFSET} style={styles.stickySheet}>
+          {sheetBody}
+        </KeyboardStickyView>
+      ) : (
+        sheetBody
+      )}
+
+      {/*
+        Official iOS 26 backdrop. rounded=false so cream covers the full keyboard
+        bounds (including corner wedges) instead of matching the rounded mask.
+      */}
+      <KeyboardEffects rounded={false} offset={STICKY_OFFSET}>
+        <View style={styles.keyboardCream} />
+      </KeyboardEffects>
     </View>
   );
 }
@@ -183,96 +378,144 @@ export function AuthScaffold({
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: colors.heroBg,
+    backgroundColor: authColors.deepGreen,
   },
-  decoration: {
-    ...StyleSheet.absoluteFill,
+  headerZone: {
+    backgroundColor: authColors.deepGreen,
+    paddingHorizontal: authSpacing.screenMargin,
+    paddingBottom: authSpacing.sm,
     overflow: 'hidden',
+  },
+  headerZoneCompact: {
+    paddingBottom: authSpacing.xs,
+  },
+  headerZoneGrow: {
+    flex: 1,
+    justifyContent: 'flex-start',
+  },
+  glowWrap: {
+    ...StyleSheet.absoluteFill,
   },
   glow: {
     position: 'absolute',
-    width: 220,
-    height: 220,
-    borderRadius: radius.full,
-    backgroundColor: colors.heroRingInner,
-    top: -40,
-    left: -60,
+    width: 260,
+    height: 260,
+    borderRadius: 130,
+    top: -80,
+    left: -40,
   },
-  outerRing: {
-    position: 'absolute',
-    width: 416,
-    height: 416,
-    borderRadius: radius.full,
-    borderWidth: 1.5,
-    borderColor: colors.heroRingOuter,
-    top: 130,
-    right: -208,
-  },
-  middleRing: {
-    position: 'absolute',
-    width: 300,
-    height: 300,
-    borderRadius: radius.full,
-    borderWidth: 1.5,
-    borderColor: colors.heroRingMiddle,
-    top: 188,
-    right: -150,
-  },
-  innerDisc: {
-    position: 'absolute',
-    width: 184,
-    height: 184,
-    borderRadius: radius.full,
-    backgroundColor: colors.heroRingInner,
-    top: 246,
-    right: -92,
-  },
-  frame: {
-    flex: 1,
+  headerInner: {
     width: '100%',
-    maxWidth: layout.maxContentWidth,
+    maxWidth: authLayout.maxContentWidth,
     alignSelf: 'center',
-    minHeight: 0,
   },
-  scrollContent: {
-    flexGrow: 1,
-    gap: spacing.md,
-    paddingTop: spacing.sm,
+  headerInnerGrow: {
+    flex: 1,
+    paddingBottom: authSpacing.md,
   },
-  topSlot: {
-    marginTop: spacing.xxs,
-  },
-  card: {
-    backgroundColor: colors.heroCardBg,
-    borderRadius: radius.xxl,
-    borderWidth: 1,
-    borderColor: colors.surfaceInnerBorder,
-    // Tighter than screenMargin so dense controls (e.g. 6 OTP boxes) fit evenly.
-    paddingHorizontal: layout.cardPadding,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.lg,
-    gap: spacing.sm,
-    ...shadows.card,
-  },
-  belowCard: {
-    gap: spacing.sm,
-    marginTop: spacing.xxs,
-  },
-  stickyBar: {
+  underKeyboardCream: {
     position: 'absolute',
     left: 0,
     right: 0,
-    zIndex: 20,
-    backgroundColor: colors.stickyBarBg,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.stickyBarBorder,
-    paddingTop: spacing.sm,
+    bottom: 0,
+    backgroundColor: authColors.sheetBg,
+    zIndex: 0,
   },
-  stickyInner: {
+  stickySheet: {
+    zIndex: 1,
+    flexGrow: 0,
+    flexShrink: 0,
     width: '100%',
-    maxWidth: layout.maxContentWidth,
+  },
+  sheet: {
+    backgroundColor: authColors.sheetBg,
+    borderTopLeftRadius: authLayout.sheetRadius,
+    borderTopRightRadius: authLayout.sheetRadius,
+    overflow: 'hidden',
+  },
+  sheetFill: {
+    flex: 1,
+    zIndex: 1,
+  },
+  sheetContentFit: {
+    flex: 0,
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  scrollDock: {
+    flex: 1,
+  },
+  scrollHug: {
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: authSpacing.screenMargin,
+    paddingTop: authSpacing.lg,
+    paddingBottom: authSpacing.sm,
+    gap: authSpacing.md,
+    width: '100%',
+    maxWidth: authLayout.maxContentWidth,
     alignSelf: 'center',
-    paddingHorizontal: layout.screenMargin,
-    gap: spacing.xs,
+  },
+  scrollContentAttach: {
+    flexGrow: 1,
+    paddingHorizontal: authSpacing.screenMargin,
+    paddingTop: authSpacing.lg,
+    paddingBottom: Math.max(authSpacing.lg, 24),
+    gap: authSpacing.md,
+    width: '100%',
+    maxWidth: authLayout.maxContentWidth,
+    alignSelf: 'center',
+  },
+  scrollContentHug: {
+    flexGrow: 0,
+    flexShrink: 0,
+    paddingTop: authSpacing.md,
+    paddingBottom: authSpacing.xs,
+    gap: authSpacing.xs,
+  },
+  scrollContentHugKeyboard: {
+    paddingBottom: 0,
+  },
+  attachFooter: {
+    marginTop: authSpacing.sm,
+  },
+  attachFooterTight: {
+    marginTop: 0,
+  },
+  flexPad: {
+    flexGrow: 1,
+    minHeight: authSpacing.sm,
+  },
+  topSlot: {
+    marginBottom: authSpacing.xxs,
+  },
+  sheetExtra: {
+    gap: authSpacing.sm,
+  },
+  footer: {
+    backgroundColor: authColors.sheetBg,
+    paddingTop: authSpacing.sm,
+    gap: authSpacing.xs,
+    width: '100%',
+    maxWidth: authLayout.maxContentWidth,
+    alignSelf: 'center',
+  },
+  footerTight: {
+    paddingTop: 0,
+  },
+  footerInFlow: {
+    paddingHorizontal: 0,
+  },
+  footerDocked: {
+    paddingHorizontal: authSpacing.screenMargin,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(18, 22, 20, 0.06)',
+  },
+  keyboardCream: {
+    flex: 1,
+    backgroundColor: authColors.sheetBg,
   },
 });

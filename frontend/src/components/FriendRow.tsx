@@ -291,22 +291,22 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderLeftWidth: 1,
     borderRightWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.surfaceInnerBorder,
     overflow: 'hidden',
   },
   cardTop: {
     borderTopWidth: 1,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
+    borderTopLeftRadius: radius.xxl,
+    borderTopRightRadius: radius.xxl,
   },
   cardBottom: {
     borderBottomWidth: 1,
-    borderBottomLeftRadius: radius.xl,
-    borderBottomRightRadius: radius.xl,
+    borderBottomLeftRadius: radius.xxl,
+    borderBottomRightRadius: radius.xxl,
   },
   topDivider: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.border,
+    backgroundColor: colors.borderLight,
     marginLeft: layout.rowDividerInset,
   },
   row: {
@@ -319,9 +319,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   rowCard: {
-    borderRadius: radius.xl,
+    borderRadius: radius.xxl,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.surfaceInnerBorder,
   },
   selected: {
     backgroundColor: colors.accentSoft,

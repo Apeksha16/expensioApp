@@ -81,6 +81,13 @@ function sanitizeFriendshipForCache(item: Friendship): Friendship {
   };
 }
 
+const LEGACY_SEED_FRIENDSHIP_IDS = new Set([
+  'fr-initial-1',
+  'fr-initial-2',
+  'fr-initial-3',
+  'fr-initial-4',
+]);
+
 export async function readFriendsCache(ownerId?: string | null): Promise<FriendsCachePayload | null> {
   try {
     const raw = await readJson<FriendsCachePayload>(cacheStorageKey(ownerId));
@@ -89,7 +96,7 @@ export async function readFriendsCache(ownerId?: string | null): Promise<Friends
       ...raw.grouped.accepted,
       ...(raw.grouped.incoming ?? []),
       ...(raw.grouped.outgoing ?? []),
-    ];
+    ].filter((item) => !LEGACY_SEED_FRIENDSHIP_IDS.has(item.friendshipId));
     return {
       grouped: partitionFriendships(all),
       cachedAt: typeof raw.cachedAt === 'number' ? raw.cachedAt : Date.now(),

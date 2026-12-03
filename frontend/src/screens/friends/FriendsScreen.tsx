@@ -7,7 +7,6 @@ import {
   FlatList,
   Platform,
   Pressable,
-  RefreshControl,
   StyleSheet,
   Text,
   View,
@@ -106,7 +105,6 @@ export function FriendsScreen() {
     outgoingFriendships,
     friendCounts,
     friendsLoading,
-    friendsRefreshing,
     friendsError,
     friendsNormalizedError,
     friendsSyncMeta,
@@ -832,7 +830,7 @@ export function FriendsScreen() {
           <Ionicons
             name={searchOpen ? 'close-outline' : 'search-outline'}
             size={20}
-            color={colors.textPrimary}
+            color={colors.accentDark}
           />
         </Pressable>
       ) : null}
@@ -844,7 +842,7 @@ export function FriendsScreen() {
         onPress={() => handleOpenAdd('find')}
         style={({ pressed }) => [styles.circleBtnPrimary, pressed && styles.circleBtnPrimaryPressed]}
       >
-        <Ionicons name="add" size={22} color={colors.textInverse} />
+        <Ionicons name="add" size={22} color={colors.surprise} />
       </Pressable>
     </View>
   );
@@ -865,6 +863,7 @@ export function FriendsScreen() {
           options={segmentOptions}
           value={segment}
           onChange={handleSegmentChange}
+          variant="primary"
         />
       </View>
 
@@ -893,14 +892,6 @@ export function FriendsScreen() {
             initialNumToRender={14}
             maxToRenderPerBatch={12}
             windowSize={7}
-            refreshControl={
-              <RefreshControl
-                refreshing={friendsRefreshing}
-                onRefresh={() => void refreshFriends()}
-                tintColor={colors.accent}
-                colors={[colors.accent]}
-              />
-            }
           />
         )}
 
@@ -994,7 +985,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.surfaceInnerBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1005,7 +996,7 @@ const styles = StyleSheet.create({
     width: layout.headerButtonSize,
     height: layout.headerButtonSize,
     borderRadius: radius.full,
-    backgroundColor: colors.accent,
+    backgroundColor: colors.accentDark,
     alignItems: 'center',
     justifyContent: 'center',
   },

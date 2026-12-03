@@ -1,9 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors, fontFamilies, radius, spacing, typography } from '../../theme';
+import { authColors, authSpacing, authType, fontFamilies } from '../../auth/tokens';
 
-interface AuthBannerProps {
+interface BannerProps {
   kind?: 'error' | 'success' | 'info';
   message: string;
   actionLabel?: string;
@@ -11,14 +11,14 @@ interface AuthBannerProps {
 }
 
 /**
- * Inline banner for network/server errors with optional Retry action.
+ * Network/server error banner with optional Retry action.
  */
-export function AuthBanner({
+export function Banner({
   kind = 'error',
   message,
   actionLabel,
   onAction,
-}: AuthBannerProps) {
+}: BannerProps) {
   if (!message.trim()) return null;
 
   const isError = kind === 'error';
@@ -37,7 +37,7 @@ export function AuthBanner({
       <Ionicons
         name={isError ? 'alert-circle' : isSuccess ? 'checkmark-circle' : 'information-circle'}
         size={18}
-        color={isError ? colors.error : isSuccess ? colors.success : colors.accent}
+        color={isError ? authColors.error : isSuccess ? authColors.accent : authColors.deepGreen}
       />
       <Text style={styles.message} maxFontSizeMultiplier={1.35}>
         {message}
@@ -57,44 +57,47 @@ export function AuthBanner({
   );
 }
 
+/** @deprecated Prefer Banner — kept for existing screen imports. */
+export const AuthBanner = Banner;
+
 const styles = StyleSheet.create({
   banner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.md,
+    gap: authSpacing.xs,
+    paddingHorizontal: authSpacing.sm,
+    paddingVertical: authSpacing.sm,
+    borderRadius: 14,
     borderWidth: 1,
   },
   bannerError: {
-    backgroundColor: colors.dangerSoft,
-    borderColor: colors.dangerBorder,
+    backgroundColor: authColors.dangerSoft,
+    borderColor: authColors.dangerBorder,
   },
   bannerSuccess: {
-    backgroundColor: colors.accentSoft,
-    borderColor: colors.accentMuted,
+    backgroundColor: authColors.accentSoft,
+    borderColor: authColors.accentMuted,
   },
   bannerInfo: {
-    backgroundColor: colors.surfaceMuted,
-    borderColor: colors.border,
+    backgroundColor: authColors.surfaceMuted,
+    borderColor: authColors.border,
   },
   message: {
     flex: 1,
-    ...typography.captionMedium,
-    color: colors.textPrimary,
+    ...authType.label,
+    color: authColors.textPrimary,
   },
   action: {
     minHeight: 32,
     justifyContent: 'center',
-    paddingHorizontal: spacing.xs,
+    paddingHorizontal: authSpacing.xs,
   },
   actionPressed: {
     opacity: 0.7,
   },
   actionText: {
-    ...typography.captionMedium,
-    color: colors.accent,
+    ...authType.label,
+    color: authColors.accent,
     fontFamily: fontFamilies.bold,
   },
 });

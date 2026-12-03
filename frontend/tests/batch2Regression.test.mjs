@@ -178,33 +178,56 @@ test('F-08: onboarding blocks offline progression, sends countryCode, omits empt
   assert.doesNotMatch(dashboardSrc, /avatar\.emoji/, 'DashboardScreen must not render emoji fallback');
   assert.doesNotMatch(profileSrc, /avatar\.emoji/, 'ProfileScreen must not render emoji fallback');
 
-  // Verify completeOnboarding payload omits empty email and forwards countryCode
+  // Review finalize should only POST /complete — earlier steps already saved profile/employment/financial.
+  assert.match(
+    profileSetupSrc,
+    /onboardingApi\.updateProfile\(/,
+    'ProfileSetupScreen must save profile on earlier steps',
+  );
+  assert.match(
+    fs.readFileSync(path.join(frontendDir, 'src/services/authApi.ts'), 'utf8'),
+    /Profile \/ employment \/ financial were already saved/,
+    'completeOnboarding must not re-PUT saved onboarding sections',
+  );
+
   const { onboardingApi } = loadDist('services/api/onboardingApi.js');
   const { completeOnboarding } = loadDist('services/authApi.js');
 
-  const capturedCalls = [];
+  let profilePuts = 0;
+  let employmentPuts = 0;
+  let financialPuts = 0;
+  let completePosts = 0;
   const origUpdateProfile = onboardingApi.updateProfile;
   const origUpdateEmp = onboardingApi.updateEmployment;
   const origUpdateFin = onboardingApi.updateFinancialProfile;
   const origComplete = onboardingApi.completeOnboarding;
 
-  onboardingApi.updateProfile = async (payload) => {
-    capturedCalls.push(payload);
+  onboardingApi.updateProfile = async () => {
+    profilePuts += 1;
     return { success: true, message: 'ok', data: {} };
   };
-  onboardingApi.updateEmployment = async () => ({ success: true, message: 'ok', data: {} });
-  onboardingApi.updateFinancialProfile = async () => ({ success: true, message: 'ok', data: {} });
-  onboardingApi.completeOnboarding = async () => ({
-    success: true,
-    message: 'ok',
-    data: {
-      username: 'rahul_1',
-      accessToken: 'acc',
-      refreshToken: 'ref',
-      tokenType: 'APPLICATION',
-      user: { id: 'uuid-1', name: 'Rahul Rao', phone: '9876543210' },
-    },
-  });
+  onboardingApi.updateEmployment = async () => {
+    employmentPuts += 1;
+    return { success: true, message: 'ok', data: {} };
+  };
+  onboardingApi.updateFinancialProfile = async () => {
+    financialPuts += 1;
+    return { success: true, message: 'ok', data: {} };
+  };
+  onboardingApi.completeOnboarding = async () => {
+    completePosts += 1;
+    return {
+      success: true,
+      message: 'ok',
+      data: {
+        username: 'rahul_1',
+        accessToken: 'acc',
+        refreshToken: 'ref',
+        tokenType: 'APPLICATION',
+        user: { id: 'uuid-1', name: 'Rahul Rao', phone: '9876543210' },
+      },
+    };
+  };
 
   try {
     await completeOnboarding({
@@ -220,9 +243,10 @@ test('F-08: onboarding blocks offline progression, sends countryCode, omits empt
       currency: 'INR',
       avatarId: 'oliver',
     });
-    assert.equal(capturedCalls.length, 1);
-    assert.equal(capturedCalls[0].email, undefined, 'Empty email must be omitted (undefined), not ""');
-    assert.equal(capturedCalls[0].countryCode, '+91', 'countryCode must be forwarded in onboarding profile payload');
+    assert.equal(profilePuts, 0, 'Create account must not re-PUT profile');
+    assert.equal(employmentPuts, 0, 'Create account must not re-PUT employment');
+    assert.equal(financialPuts, 0, 'Create account must not re-PUT financial profile');
+    assert.equal(completePosts, 1, 'Create account must POST /onboarding/complete once');
   } finally {
     onboardingApi.updateProfile = origUpdateProfile;
     onboardingApi.updateEmployment = origUpdateEmp;
@@ -232,18 +256,21 @@ test('F-08: onboarding blocks offline progression, sends countryCode, omits empt
 });
 
 test('F-07 & F-14: ResetPassword defaults to token mode, OtpScreen uses ref guards, and MobileLogin forwards cooldown', () => {
-  const resetSrc = fs.readFileSync(path.join(frontendDir, 'src/screens/auth/ResetPasswordScreen.tsx'), 'utf8');
+  const resetControllerSrc = fs.readFileSync(path.join(frontendDir, 'src/auth/hooks/useResetPasswordController.ts'), 'utf8');
   const otpSrc = fs.readFileSync(path.join(frontendDir, 'src/screens/auth/OtpScreen.tsx'), 'utf8');
-  const mobileSrc = fs.readFileSync(path.join(frontendDir, 'src/screens/auth/MobileLoginScreen.tsx'), 'utf8');
+  const otpControllerSrc = fs.readFileSync(path.join(frontendDir, 'src/auth/hooks/useOtpController.ts'), 'utf8');
+  const phoneControllerSrc = fs.readFileSync(path.join(frontendDir, 'src/auth/hooks/usePhoneController.ts'), 'utf8');
 
   assert.match(
-    resetSrc,
+    resetControllerSrc,
     /useState<RecoveryCredentialMode>\(['"]token['"]\)/,
-    'ResetPasswordScreen must default credentialMode to token',
+    'useResetPasswordController must default credentialMode to token',
   );
-  assert.match(otpSrc, /lockedOutRef/, 'OtpScreen must track lockout via lockedOutRef');
-  assert.match(otpSrc, /isResendingRef/, 'OtpScreen must guard resend via isResendingRef');
-  assert.match(mobileSrc, /resendCooldownSeconds/, 'MobileLoginScreen must forward resendCooldownSeconds from server response');
+  assert.match(otpSrc, /lockedOutRef/, 'OtpScreen must surface lockedOutRef from controller');
+  assert.match(otpSrc, /isResendingRef/, 'OtpScreen must surface isResendingRef from controller');
+  assert.match(otpControllerSrc, /lockedOutRef/, 'useOtpController must track lockout via lockedOutRef');
+  assert.match(otpControllerSrc, /isResendingRef/, 'useOtpController must guard resend via isResendingRef');
+  assert.match(phoneControllerSrc, /resendCooldownSeconds/, 'usePhoneController must forward resendCooldownSeconds from server response');
 });
 
 test('F-10: SplitHome navigation target, BottomNavigation global Add wiring, and removal toast order', async () => {

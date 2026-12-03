@@ -24,7 +24,7 @@ interface InternalRequestOptions extends RequestOptions {
  * ApiClient
  * Solely responsible for backend connection build-up, request lifecycle,
  * token injection, single-flight 401 refresh-token rotation, timeouts,
- * Retry-After handling, request cancellation on logout, and redacted dev logging.
+ * Retry-After handling, request cancellation on logout, and full-payload dev logging.
  */
 export class ApiClient {
   private readonly customBaseUrl?: string;
@@ -129,11 +129,7 @@ export class ApiClient {
     }, timeoutMs);
 
     if (ENV.ENABLE_NETWORK_LOGS) {
-      const sanitizedHeaders = {
-        ...headers,
-        ...(headers.Authorization ? { Authorization: 'Bearer [REDACTED]' } : {}),
-      };
-      logger.debug(`[ApiClient] -> ${method} ${url}`, { headers: sanitizedHeaders, body });
+      logger.debug(`[ApiClient] -> ${method} ${url}`, { headers, body });
     }
 
     let response: Response;

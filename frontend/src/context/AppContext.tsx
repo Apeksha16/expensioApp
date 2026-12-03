@@ -1,7 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState as RNAppState } from 'react-native';
-import { AppToast, type ToastMessage } from '../components/AppToast';
+import { AppToast, TOAST_DURATION_MS, type ToastMessage } from '../components/AppToast';
 import { FRIENDS_CONFIG } from '../config/friendsConfig';
+import { resolveSetupStepFromStatus } from '../auth/logic/onboardingStep';
+import { REQUIRE_MOBILE_IN_SETUP } from '../data/config';
 import { CURRENT_USER_ID } from '../data/splits';
 import { DEFAULT_PREFERRED_MODULE_IDS, type AppModuleId } from '../data/modules';
 import type {
@@ -586,11 +588,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshFriendsInternal]);
 
+  const dismissToast = useCallback((id: number) => {
+    if (toastTimer.current) {
+      clearTimeout(toastTimer.current);
+      toastTimer.current = null;
+    }
+    setToast((current) => (current?.id === id ? null : current));
+  }, []);
+
   const showToast = useCallback((kind: ToastMessage['kind'], message: string) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     const id = Date.now();
     setToast({ id, kind, message });
-    toastTimer.current = setTimeout(() => setToast((current) => current?.id === id ? null : current), 3200);
+    // Backup dismiss — AppToast also auto-hides after TOAST_DURATION_MS.
+    toastTimer.current = setTimeout(() => {
+      setToast((current) => (current?.id === id ? null : current));
+      toastTimer.current = null;
+    }, TOAST_DURATION_MS);
   }, []);
 
   const restoreLocalState = useCallback(async () => {
@@ -652,15 +666,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           && Date.now() - pending.createdAt < PENDING_VERIFICATION_TTL_MS
           && (pending.returnPhase === 'mobile' || pending.returnPhase === 'email' || pending.returnPhase === 'setup')
         ) {
-          if (pending.phone) setPhone(pending.phone);
-          if (pending.countryCode) setCountryCode(pending.countryCode);
-          if (pending.challengeId) restoreChallenge(pending.target, pending.challengeId);
-          setVerificationChannel(pending.channel);
-          setVerificationTarget(pending.target);
-          setVerificationReturnPhase(pending.returnPhase);
-          setOtpCooldownSeconds(null);
-          // Interrupted setup phone-link should resume OTP, not the setup form.
-          setAuthPhase(pending.returnPhase === 'setup' ? 'otp' : pending.returnPhase);
+          // Setup phone-link can resume OTP; email/mobile restarts cleanly from entry.
+          if (pending.returnPhase === 'setup') {
+            if (pending.phone) setPhone(pending.phone);
+            if (pending.countryCode) setCountryCode(pending.countryCode);
+            if (pending.challengeId) restoreChallenge(pending.target, pending.challengeId);
+            setVerificationChannel(pending.channel);
+            setVerificationTarget(pending.target);
+            setVerificationReturnPhase('setup');
+            setOtpCooldownSeconds(null);
+            setAuthPhase('otp');
+          } else {
+            clearPendingAuthState();
+            setVerificationChannel('phone');
+            setVerificationTarget('');
+            setVerificationReturnPhase('mobile');
+            setOtpCooldownSeconds(null);
+            setEmailAuthMode('login');
+            setPasswordResetEmail('');
+            setOnboardingDraft({
+              firstName: '', lastName: '', email: '', phone: '', employmentType: '',
+              incomeRupees: '', cashRupees: '', savingsRupees: '',
+            });
+            setAuthPhase('login');
+          }
           showToast('error', 'Your previous verification was interrupted. Request a new code to continue.');
           return;
         }
@@ -846,6 +875,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAuthPhase: (phase) => {
         if (phase !== 'otp') {
           void removeValue(STORAGE_KEYS.pendingVerification).catch(() => {});
+        }
+        // Returning to entry/onboarding must not carry interrupted email/phone into forms.
+        if (phase === 'login' || phase === 'onboarding') {
+          clearPendingAuthState();
+          setVerificationChannel('phone');
+          setVerificationTarget('');
+          setVerificationReturnPhase('mobile');
+          setOtpCooldownSeconds(null);
+          setPasswordResetEmail('');
+          setEmailAuthMode('login');
+          setOnboardingDraft((current) => ({
+            ...current,
+            firstName: '',
+            lastName: '',
+            email: '',
+            phone: '',
+          }));
         }
         setAuthPhase(phase);
       },
@@ -1646,10 +1692,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const resolvedPhone = (authenticatedUser.phone || '').trim()
           || (response.verifiedChannel === 'phone' ? phone : '')
           || '';
-        const nextEmailVerified = response.verifiedChannel === 'email' || emailVerified || Boolean(authenticatedUser.email);
-        const nextPhoneVerified = Boolean(resolvedPhone) && (
-          response.verifiedChannel === 'phone' || phoneVerified || Boolean(authenticatedUser.phone)
-        );
+        // Presence of email/phone is not verification — only channel / session flags.
+        let nextEmailVerified = response.verifiedChannel === 'email' || emailVerified;
+        let nextPhoneVerified = response.verifiedChannel === 'phone' || phoneVerified;
         if (nextEmailVerified && !emailVerified) setEmailVerified(true);
         setPhoneVerifiedState(nextPhoneVerified);
         if (resolvedPhone) {
@@ -1713,15 +1758,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             const statusRes = await onboardingApi.getStatus();
             if (statusRes?.data) {
               const status = statusRes.data;
+              if (status.isEmailVerified) nextEmailVerified = true;
+              if (status.isPhoneVerified) nextPhoneVerified = true;
+              if (nextEmailVerified && !emailVerified) setEmailVerified(true);
+              setPhoneVerifiedState(nextPhoneVerified);
+
               if (status.isProfileComplete) {
                 isFullyComplete = true;
                 targetOnboardingStep = 4;
-              } else if (status.currentStep === 'EMPLOYMENT') {
-                targetOnboardingStep = 2;
-              } else if (status.currentStep === 'FINANCIAL_PROFILE') {
-                targetOnboardingStep = 3;
-              } else if (status.currentStep === 'READY_TO_COMPLETE') {
-                targetOnboardingStep = 4;
+              } else {
+                // Resume first incomplete setup page from saved server progress.
+                targetOnboardingStep = resolveSetupStepFromStatus(status, {
+                  emailVerified: nextEmailVerified,
+                  phoneVerified: nextPhoneVerified,
+                });
               }
               await writeSession({
                 accessToken: sessionToken,
@@ -1738,6 +1788,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           } catch {
             // Keep default step if network fails
           }
+        }
+
+        // Keep Profile (step 1) until required contacts are present.
+        // ProfileSetup still owns the names gate when contacts are already ok.
+        const contactsReady = REQUIRE_MOBILE_IN_SETUP
+          ? (nextEmailVerified && nextPhoneVerified)
+          : (nextEmailVerified || nextPhoneVerified);
+        if (!isFullyComplete && !contactsReady) {
+          targetOnboardingStep = 1;
         }
 
         setOnboardingStepState(targetOnboardingStep);
@@ -1838,7 +1897,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider value={value}>
       {children}
-      <AppToast toast={toast} />
+      <AppToast toast={toast} onDismiss={dismissToast} />
     </AppContext.Provider>
   );
 }

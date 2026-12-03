@@ -412,16 +412,12 @@ export function AddFriendSheet({
               ) : !searched && !query.trim() ? (
                 <View style={styles.findHeroCard}>
                   <View style={styles.findHeroBadge}>
-                    <Ionicons name="people-outline" size={22} color={colors.surprise} />
+                    <Ionicons name="people-outline" size={22} color={colors.accentDark} />
                   </View>
                   <Text style={styles.findHeroTitle}>Find Expensio friends</Text>
                   <Text style={styles.findHeroSub}>
                     Search by full name or @username to send an instant split invite.
                   </Text>
-                  <View style={styles.findHeroHint}>
-                    <Ionicons name="at-outline" size={14} color={colors.accent} />
-                    <Text style={styles.findHeroHintText}>Try @ananya_v or Priya</Text>
-                  </View>
                 </View>
               ) : (
                 <GroupedList>
@@ -624,6 +620,8 @@ const styles = StyleSheet.create({
   },
   title: {
     ...typography.h2,
+    fontFamily: fontFamilies.extrabold,
+    letterSpacing: -0.5,
     color: colors.accentDark,
   },
   headerActions: {
@@ -637,7 +635,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.surfaceInnerBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -670,26 +668,27 @@ const styles = StyleSheet.create({
   },
   findHeroCard: {
     backgroundColor: colors.surface,
-    borderRadius: radius.xl,
+    borderRadius: radius.xxl,
     borderWidth: 1,
-    borderColor: colors.accentMuted,
-    paddingVertical: spacing.md,
+    borderColor: colors.surfaceInnerBorder,
+    paddingVertical: spacing.lg,
     paddingHorizontal: layout.cardPadding,
     alignItems: 'center',
-    gap: spacing.xxs,
+    gap: spacing.xs,
     ...shadows.soft,
   },
   findHeroBadge: {
-    width: 40,
-    height: 40,
+    width: 48,
+    height: 48,
     borderRadius: radius.md,
-    backgroundColor: colors.accentDark,
+    backgroundColor: colors.toneLimeBg,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: spacing.xxs,
   },
   findHeroTitle: {
     ...typography.rowTitle,
+    fontFamily: fontFamilies.bold,
     color: colors.accentDark,
     textAlign: 'center',
   },
@@ -698,23 +697,6 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     textAlign: 'center',
     maxWidth: 270,
-  },
-  findHeroHint: {
-    marginTop: spacing.xxs,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xxs,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xxs,
-    borderRadius: radius.full,
-    backgroundColor: colors.accentSoft,
-    borderWidth: 1,
-    borderColor: colors.accentMuted,
-  },
-  findHeroHintText: {
-    ...typography.micro,
-    color: colors.accentDark,
-    fontFamily: fontFamilies.semibold,
   },
   clearBtn: {
     width: 44,
@@ -781,10 +763,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   avatarPopoverCard: {
-    borderRadius: radius.xl,
+    borderRadius: radius.xxl,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.accentMuted,
+    borderColor: colors.surfaceInnerBorder,
     overflow: 'hidden',
     ...shadows.soft,
   },
@@ -877,7 +859,7 @@ const styles = StyleSheet.create({
   stickyFooter: {
     paddingTop: spacing.sm,
     borderTopWidth: 1,
-    borderTopColor: colors.border,
+    borderTopColor: colors.surfaceInnerBorder,
     backgroundColor: colors.background,
   },
   pressed: {

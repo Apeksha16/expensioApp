@@ -1,181 +1,109 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { AuthBanner, AuthScaffold } from '../../components/auth';
-import { CollapsibleSection } from '../../components/CollapsibleSection';
-import { InputField } from '../../components/InputField';
-import { OtpInput } from '../../components/OtpInput';
-import { PasswordRequirements } from '../../components/PasswordRequirements';
-import { PrimaryButton } from '../../components/PrimaryButton';
-import { SegmentedControl } from '../../components/SegmentedControl';
-import { useApp } from '../../context/AppContext';
-import { OTP_RESEND_SECONDS } from '../../data/config';
-import { requestPasswordReset, submitPasswordReset } from '../../services/authApi';
-import { colors, fontFamilies, layout, spacing, typography } from '../../theme';
-import { formatCountdown, normalizeAuthError } from '../../utils/errorNormalization';
-import { maskEmail } from '../../utils/format';
-import { validatePasswordPolicy } from '../../utils/validation';
+import {
+  useResetPasswordController,
+  type RecoveryCredentialMode,
+} from '../../auth/hooks';
+import { authColors, authLayout, authSpacing, authType, fontFamilies } from '../../auth/tokens';
+import {
+  AuthHeroVisual,
+  AuthScaffold,
+  Banner,
+  Field,
+  OtpInput,
+  PasswordField,
+  PrimaryButton,
+  StrengthBar,
+} from '../../components/auth';
+import { formatCountdown } from '../../utils/errorNormalization';
 
-type RecoveryCredentialMode = 'otp' | 'token';
+function ModeTabs({
+  value,
+  onChange,
+}: {
+  value: RecoveryCredentialMode;
+  onChange: (next: RecoveryCredentialMode) => void;
+}) {
+  const options: { key: RecoveryCredentialMode; label: string }[] = [
+    { key: 'otp', label: '6-digit code' },
+    { key: 'token', label: 'Reset token' },
+  ];
+
+  return (
+    <View style={styles.tabs} accessibilityRole="tablist">
+      {options.map((option) => {
+        const active = value === option.key;
+        return (
+          <Pressable
+            key={option.key}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: active }}
+            accessibilityLabel={option.label}
+            onPress={() => onChange(option.key)}
+            style={[styles.tab, active && styles.tabActive]}
+          >
+            <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{option.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
 
 export function ResetPasswordScreen() {
   const {
-    passwordResetEmail,
-    pendingResetToken,
-    setPendingResetToken,
-    setAuthPhase,
-    showToast,
-  } = useApp();
-
-  const [credentialMode, setCredentialMode] = useState<RecoveryCredentialMode>('token');
-  const [otp, setOtp] = useState('');
-  const [resetToken, setResetToken] = useState(pendingResetToken || '');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [error, setError] = useState('');
-  const [seconds, setSeconds] = useState(OTP_RESEND_SECONDS);
-  const [resending, setResending] = useState(false);
-  const [resentNotice, setResentNotice] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [passwordFocused, setPasswordFocused] = useState(false);
-  const isSubmittingRef = useRef(false);
-
-  useEffect(() => {
-    if (pendingResetToken) {
-      setResetToken(pendingResetToken);
-      setCredentialMode('token');
-      setPendingResetToken('');
-    }
-  }, [pendingResetToken, setPendingResetToken]);
-
-  useEffect(() => {
-    return () => {
-      setOtp('');
-      setResetToken('');
-      setNewPassword('');
-      setConfirmPassword('');
-    };
-  }, []);
-
-  useEffect(() => {
-    if (seconds <= 0) return;
-    const timer = setTimeout(() => setSeconds((v) => v - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [seconds]);
-
-  const confirmMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
-  const hasValidCodeOrToken = credentialMode === 'otp'
-    ? otp.length === 6
-    : resetToken.trim().length >= 8;
-  const isReady = hasValidCodeOrToken
-    && validatePasswordPolicy(newPassword) === null
-    && newPassword === confirmPassword;
-
-  const handleResend = async () => {
-    if (resending || seconds > 0 || !passwordResetEmail) return;
-    setResending(true);
-    setError('');
-    setResentNotice(false);
-    try {
-      await requestPasswordReset(passwordResetEmail);
-      setSeconds(OTP_RESEND_SECONDS);
-      setOtp('');
-      setResentNotice(true);
-      showToast('success', 'Reset instructions sent.');
-    } catch (err) {
-      const normalized = normalizeAuthError(err, 'recovery');
-      if (normalized.retryAfterSeconds) {
-        setSeconds(normalized.retryAfterSeconds);
-      }
-      setError(normalized.message);
-    } finally {
-      setResending(false);
-    }
-  };
-
-  const handleReset = async () => {
-    if (loading || isSubmittingRef.current) return;
-    if (!hasValidCodeOrToken) {
-      setError(credentialMode === 'otp' ? 'Enter the 6-digit code.' : 'Enter the reset token from your email.');
-      return;
-    }
-    const pwdError = validatePasswordPolicy(newPassword);
-    if (pwdError) {
-      setError(pwdError);
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError('Passwords do not match.');
-      return;
-    }
-
-    isSubmittingRef.current = true;
-    setLoading(true);
-    setError('');
-    try {
-      await submitPasswordReset(
-        credentialMode === 'otp'
-          ? { email: passwordResetEmail, otp, newPassword }
-          : { token: resetToken.trim(), newPassword },
-      );
-      showToast('success', 'Password reset. Sign in with your new password.');
-      setAuthPhase('email');
-    } catch (err) {
-      setError(normalizeAuthError(err, 'recovery').message);
-    } finally {
-      setLoading(false);
-      isSubmittingRef.current = false;
-    }
-  };
-
-  const masked = passwordResetEmail ? maskEmail(passwordResetEmail) : 'your email';
+    credentialMode,
+    otp,
+    resetToken,
+    newPassword,
+    confirmPassword,
+    error,
+    seconds,
+    resending,
+    resentNotice,
+    loading,
+    isReady,
+    masked,
+    setCredentialMode,
+    setOtp,
+    setResetToken,
+    setNewPassword,
+    setConfirmPassword,
+    handleResend,
+    handleReset,
+    goBack,
+    confirmMismatchMessage,
+  } = useResetPasswordController();
 
   return (
     <AuthScaffold
-      onBack={() => setAuthPhase('forgot_password')}
-      backAccessibilityLabel="Back to forgot password"
+      onBack={goBack}
+      busy={loading || resending}
+      backA11yLabel="Back to forgot password"
       step={2}
       totalSteps={2}
-      icon="shield-checkmark-outline"
       titleLine1="Set a new"
       titleAccent="password"
       subtitle={`Enter the code or token sent to ${masked}.`}
-      topSlot={(
-        <SegmentedControl
-          options={[
-            { key: 'otp' as const, label: '6-digit code' },
-            { key: 'token' as const, label: 'Reset token' },
-          ]}
-          value={credentialMode}
-          variant="hero"
-          onChange={(next) => {
-            setCredentialMode(next);
-            setError('');
-          }}
-        />
-      )}
-      stickyFooter={(
+      heroExtra={<AuthHeroVisual kind="shield" />}
+      footer={(
         <PrimaryButton
           title="Reset password"
-          variant="lime"
-          surface="dark"
           loading={loading}
           disabled={!isReady || loading}
           onPress={() => void handleReset()}
-          style={styles.ctaButton}
         />
       )}
     >
-      <CollapsibleSection open={credentialMode === 'otp'} estimatedHeight={140}>
+      <ModeTabs value={credentialMode} onChange={setCredentialMode} />
+
+      {credentialMode === 'otp' ? (
         <View style={styles.codeSection}>
           <Text style={styles.codeLabel}>Verification code</Text>
           <OtpInput
             value={otp}
             hasError={Boolean(error) && credentialMode === 'otp'}
-            onChange={(value) => {
-              setOtp(value);
-              if (error) setError('');
-            }}
+            onChange={setOtp}
           />
           <View style={styles.resendRow}>
             {seconds > 0 ? (
@@ -197,64 +125,44 @@ export function ResetPasswordScreen() {
             {resentNotice ? <Text style={styles.codeSentTag}>Code sent</Text> : null}
           </View>
         </View>
-      </CollapsibleSection>
-
-      <CollapsibleSection open={credentialMode === 'token'} estimatedHeight={88}>
-        <InputField
+      ) : (
+        <Field
           label="Reset token"
           value={resetToken}
-          onChangeText={(value) => { setResetToken(value.slice(0, 128)); setError(''); }}
+          onChangeText={setResetToken}
           placeholder="Paste reset token"
           autoCapitalize="none"
           autoCorrect={false}
           maxLength={128}
         />
-      </CollapsibleSection>
+      )}
 
-      <InputField
+      <PasswordField
         label="New password"
         value={newPassword}
-        onChangeText={(value) => { setNewPassword(value.slice(0, 128)); setError(''); }}
+        onChangeText={setNewPassword}
         placeholder="Enter new password"
-        secureTextEntry
-        showPasswordToggle
-        autoCapitalize="none"
-        autoCorrect={false}
         autoComplete="new-password"
         textContentType="newPassword"
         maxLength={128}
-        onFocus={() => setPasswordFocused(true)}
-        onBlur={() => setPasswordFocused(false)}
       />
 
-      <View style={styles.secureHint}>
-        <Ionicons name="lock-closed-outline" size={12} color={colors.textSecondary} />
-        <Text style={styles.secureHintText}>Choose a strong, unique password</Text>
-      </View>
+      <StrengthBar password={newPassword} />
 
-      <PasswordRequirements
-        password={newPassword}
-        visible={passwordFocused || newPassword.length > 0}
-      />
-
-      <InputField
+      <PasswordField
         label="Confirm new password"
         value={confirmPassword}
-        onChangeText={(value) => { setConfirmPassword(value.slice(0, 128)); setError(''); }}
+        onChangeText={setConfirmPassword}
         placeholder="Re-enter your new password"
-        secureTextEntry
-        showPasswordToggle
-        autoCapitalize="none"
-        autoCorrect={false}
         autoComplete="new-password"
         textContentType="newPassword"
         maxLength={128}
-        error={confirmMismatch ? 'Passwords do not match.' : undefined}
+        error={confirmMismatchMessage}
         onSubmitEditing={() => void handleReset()}
       />
 
       {error ? (
-        <AuthBanner
+        <Banner
           kind="error"
           message={error}
           actionLabel="Retry"
@@ -266,56 +174,69 @@ export function ResetPasswordScreen() {
 }
 
 const styles = StyleSheet.create({
+  tabs: {
+    flexDirection: 'row',
+    gap: authSpacing.xs,
+    backgroundColor: authColors.surfaceMuted,
+    borderRadius: authLayout.fieldRadius,
+    padding: authSpacing.xxs,
+  },
+  tab: {
+    flex: 1,
+    minHeight: authLayout.hit - 8,
+    borderRadius: authLayout.fieldRadius - 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: authSpacing.sm,
+  },
+  tabActive: {
+    backgroundColor: authColors.white,
+  },
+  tabLabel: {
+    ...authType.label,
+    color: authColors.textSecondary,
+  },
+  tabLabelActive: {
+    color: authColors.deepGreen,
+    fontFamily: fontFamilies.bold,
+  },
   codeSection: {
-    gap: spacing.xs,
+    gap: authSpacing.xs,
   },
   codeLabel: {
-    ...typography.captionMedium,
-    color: colors.accentDark,
+    ...authType.label,
+    color: authColors.deepGreen,
     fontFamily: fontFamilies.bold,
   },
   resendRow: {
-    minHeight: layout.touchTarget - 8,
+    minHeight: authLayout.hit - 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   resendMuted: {
-    ...typography.captionMedium,
-    color: colors.textSecondary,
+    ...authType.label,
+    color: authColors.textSecondary,
   },
   seconds: {
-    ...typography.captionMedium,
-    color: colors.accentDark,
+    ...authType.label,
+    color: authColors.deepGreen,
     fontFamily: fontFamilies.bold,
     fontVariant: ['tabular-nums'],
   },
   resendButton: {
-    minHeight: layout.touchTarget - 8,
+    minHeight: authLayout.hit - 8,
     justifyContent: 'center',
   },
   resendLink: {
-    ...typography.captionMedium,
-    color: colors.accent,
+    ...authType.label,
+    color: authColors.accent,
     fontFamily: fontFamilies.bold,
     textDecorationLine: 'underline',
   },
   codeSentTag: {
-    ...typography.micro,
-    color: colors.income,
+    ...authType.caption,
+    color: authColors.accent,
     fontFamily: fontFamilies.bold,
-  },
-  secureHint: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xxs,
-    marginTop: -spacing.xxs,
-  },
-  secureHintText: {
-    ...typography.caption,
-    color: colors.textSecondary,
-  },
-  ctaButton: {
-    minHeight: layout.buttonHeight,
   },
 });

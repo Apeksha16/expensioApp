@@ -1,35 +1,50 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Animated,
-  Easing,
-  KeyboardAvoidingView,
-  Platform,
+  Animated as RNAnimated,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CurrencyInput } from '../../components/CurrencyInput';
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeInDown,
+  LinearTransition,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { authColors, authLayout, authMotion, authSpacing, authType, fontFamilies } from '../../auth/tokens';
+import {
+  AuthHeroVisual,
+  AuthLottieIcon,
+  AuthScaffold,
+  Field,
+  PhoneField,
+  PrimaryButton,
+  type AuthHeroVisualKind,
+  type AuthLottieKind,
+} from '../../components/auth';
 import { CartoonAvatar, DEFAULT_CARTOON_AVATAR_ID } from '../../components/CartoonAvatar';
 import { AvatarPickerBottomSheet } from '../../components/AvatarPickerBottomSheet';
-import { PrimaryButton } from '../../components/PrimaryButton';
-import { ScreenHeader } from '../../components/ScreenHeader';
-import { ScreenStatusBar } from '../../components/ScreenStatusBar';
 import { useApp } from '../../context/AppContext';
-import { DEFAULT_COUNTRY_DIAL } from '../../data/config';
+import {
+  DEFAULT_COUNTRY_DIAL,
+  REQUIRE_MOBILE_IN_SETUP,
+  REQUIRE_MOBILE_OTP_IN_SETUP,
+} from '../../data/config';
 import { countryCodes } from '../../data/mock';
 import { onboardingApi } from '../../services/api/onboardingApi';
 import { verificationApi } from '../../services/api/verificationApi';
 import { completeOnboarding, restoreChallenge } from '../../services/authApi';
-import { fontFamilies, colors, layout, radius, shadows, spacing, textInputTypography, typography } from '../../theme';
+import type { CountryCode } from '../../types';
 import type { OnboardingConfigResponse, OnboardingStatusResponse } from '../../types/api';
-import { formatINRInput } from '../../utils/format';
+import { resolveSetupStepFromStatus } from '../../auth/logic/onboardingStep';
+import { formatINRInput, parseINRInput } from '../../utils/format';
 import { logger } from '../../utils/logger';
 import { isValidIndianMobile } from '../../utils/validation';
 import { normalizeAuthError } from '../../utils/errorNormalization';
@@ -39,27 +54,27 @@ interface EmploymentOption {
   backendType: string;
   label: string;
   detail: string;
-  icon: keyof typeof Ionicons.glyphMap;
+  lottie: AuthLottieKind;
   income: string;
 }
 
 const DEFAULT_EMPLOYMENT_METADATA: Record<
   string,
-  { label: string; detail: string; icon: keyof typeof Ionicons.glyphMap; income: string }
+  { label: string; detail: string; lottie: AuthLottieKind; income: string }
 > = {
-  SALARIED: { label: 'Salaried', detail: 'A regular paycheck', icon: 'briefcase-outline', income: 'Monthly salary' },
-  BUSINESS: { label: 'Business', detail: 'Self-employed income', icon: 'storefront-outline', income: 'Monthly minimum income' },
-  STUDENT: { label: 'Student', detail: 'Allowance or stipend', icon: 'school-outline', income: 'Monthly pocket money' },
-  RETIRED: { label: 'Retired', detail: 'Pension or retirement income', icon: 'sunny-outline', income: 'Monthly pension' },
-  HOMEMAKER: { label: 'Homemaker', detail: 'Household income', icon: 'home-outline', income: 'Monthly household budget' },
+  SALARIED: { label: 'Salaried', detail: 'A regular paycheck', lottie: 'briefcase', income: 'Monthly salary' },
+  BUSINESS: { label: 'Business', detail: 'Self-employed income', lottie: 'shoppingBag', income: 'Monthly minimum income' },
+  STUDENT: { label: 'Student', detail: 'Allowance or stipend', lottie: 'book', income: 'Monthly pocket money' },
+  RETIRED: { label: 'Retired', detail: 'Pension or retirement income', lottie: 'sun', income: 'Monthly pension' },
+  HOMEMAKER: { label: 'Homemaker', detail: 'Household income', lottie: 'home', income: 'Monthly household budget' },
 };
 
 const DEFAULT_EMPLOYMENT_OPTIONS: EmploymentOption[] = [
-  { value: 'salaried', backendType: 'SALARIED', label: 'Salaried', detail: 'A regular paycheck', icon: 'briefcase-outline', income: 'Monthly salary' },
-  { value: 'business', backendType: 'BUSINESS', label: 'Business', detail: 'Self-employed income', icon: 'storefront-outline', income: 'Monthly minimum income' },
-  { value: 'student', backendType: 'STUDENT', label: 'Student', detail: 'Allowance or stipend', icon: 'school-outline', income: 'Monthly pocket money' },
-  { value: 'retired', backendType: 'RETIRED', label: 'Retired', detail: 'Pension or retirement income', icon: 'sunny-outline', income: 'Monthly pension' },
-  { value: 'homemaker', backendType: 'HOMEMAKER', label: 'Homemaker', detail: 'Household income', icon: 'home-outline', income: 'Monthly household budget' },
+  { value: 'salaried', backendType: 'SALARIED', label: 'Salaried', detail: 'A regular paycheck', lottie: 'briefcase', income: 'Monthly salary' },
+  { value: 'business', backendType: 'BUSINESS', label: 'Business', detail: 'Self-employed income', lottie: 'shoppingBag', income: 'Monthly minimum income' },
+  { value: 'student', backendType: 'STUDENT', label: 'Student', detail: 'Allowance or stipend', lottie: 'book', income: 'Monthly pocket money' },
+  { value: 'retired', backendType: 'RETIRED', label: 'Retired', detail: 'Pension or retirement income', lottie: 'sun', income: 'Monthly pension' },
+  { value: 'homemaker', backendType: 'HOMEMAKER', label: 'Homemaker', detail: 'Household income', lottie: 'home', income: 'Monthly household budget' },
 ];
 
 function getCurrencySymbol(currency: string): string {
@@ -72,119 +87,41 @@ function getCurrencySymbol(currency: string): string {
   }
 }
 
-interface SequentialProgressBarProps {
-  activeStep: number;
-  stepMeta: Array<{ label: string; name: string }>;
-}
+const STEP_HERO: Record<1 | 2 | 3 | 4, {
+  titleLine1: string;
+  titleAccent: string;
+  subtitle: string;
+  visual: AuthHeroVisualKind;
+}> = {
+  1: {
+    titleLine1: 'First, the',
+    titleAccent: 'basics',
+    subtitle: 'A few details so your money space feels like yours.',
+    visual: 'user',
+  },
+  2: {
+    titleLine1: 'How do you',
+    titleAccent: 'earn?',
+    subtitle: 'Pick what fits. You can update this anytime.',
+    visual: 'briefcase',
+  },
+  3: {
+    titleLine1: 'Start with',
+    titleAccent: 'balances',
+    subtitle: 'Cash and savings — just a starting point.',
+    visual: 'creditCard',
+  },
+  4: {
+    titleLine1: 'Looking',
+    titleAccent: 'good?',
+    subtitle: 'Quick check — edit anything before you begin.',
+    visual: 'checkCircle',
+  },
+};
 
-function SequentialProgressBar({ activeStep, stepMeta }: SequentialProgressBarProps) {
-  const stepCount = stepMeta.length;
-  const fillAnims = useRef(
-    Array.from({ length: stepCount }, () => new Animated.Value(0)),
-  ).current;
-  const runIdRef = useRef(0);
-  const [segmentWidth, setSegmentWidth] = useState(0);
-
-  useEffect(() => {
-    if (segmentWidth <= 0) return;
-
-    const current = Math.max(1, Math.min(activeStep, stepCount));
-    const currentIndex = current - 1;
-    const runId = ++runIdRef.current;
-
-    // Reset upcoming steps; previous steps stay filled (no parallel wipe).
-    for (let i = 0; i < stepCount; i++) {
-      if (i < currentIndex) {
-        fillAnims[i].setValue(1);
-      } else {
-        fillAnims[i].setValue(0);
-      }
-    }
-
-    // Only the active step plays the fill animation on each page load.
-    Animated.timing(fillAnims[currentIndex], {
-      toValue: 1,
-      duration: 520,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start(({ finished }) => {
-      if (!finished || runId !== runIdRef.current) return;
-    });
-
-    return () => {
-      runIdRef.current += 1;
-      fillAnims[currentIndex].stopAnimation();
-    };
-  }, [activeStep, fillAnims, segmentWidth, stepCount]);
-
-  return (
-    <View
-      style={styles.progressWrap}
-      accessibilityRole="progressbar"
-      accessibilityLabel={`Onboarding steps, step ${activeStep} of 4: ${stepMeta[activeStep - 1]?.label}`}
-    >
-      <View style={styles.progressMeta}>
-        <Text style={styles.progressEyebrow}>YOUR SETUP</Text>
-        <Text style={styles.progressCurrent}>{stepMeta[activeStep - 1]?.name}</Text>
-      </View>
-      <View style={styles.progressSegments}>
-        {stepMeta.map((item, index) => {
-          const translateX =
-            segmentWidth > 0
-              ? fillAnims[index].interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [-segmentWidth, 0],
-                })
-              : -segmentWidth;
-          return (
-            <View
-              key={item.label}
-              style={styles.progressSegmentTrack}
-              onLayout={
-                index === 0
-                  ? (e) => {
-                      const nextW = e.nativeEvent.layout.width;
-                      if (nextW > 0 && Math.abs(nextW - segmentWidth) > 0.5) {
-                        setSegmentWidth(nextW);
-                      }
-                    }
-                  : undefined
-              }
-            >
-              <Animated.View
-                style={[
-                  styles.progressSegmentFill,
-                  segmentWidth > 0
-                    ? {
-                        width: segmentWidth,
-                        transform: [{ translateX }],
-                      }
-                    : { width: 0 },
-                ]}
-              />
-            </View>
-          );
-        })}
-      </View>
-      <View style={styles.progressLabels}>
-        {stepMeta.map((item, index) => (
-          <Text
-            key={item.label}
-            style={[
-              styles.progressLabel,
-              index + 1 === activeStep && styles.progressLabelActive,
-            ]}
-          >
-            {item.label}
-          </Text>
-        ))}
-      </View>
-    </View>
-  );
-}
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export function ProfileSetupScreen() {
-  const insets = useSafeAreaInsets();
   const {
     setAuthPhase, phone, countryCode, setPhoneCredentials, setVerification,
     verificationChannel, verificationTarget,
@@ -194,7 +131,6 @@ export function ProfileSetupScreen() {
     logout,
   } = useApp();
   const [mobileDraft, setMobileDraft] = useState('');
-  const [mobileFocused, setMobileFocused] = useState(false);
   const countryIso = countryCodes.find((item) => item.dial === (countryCode || DEFAULT_COUNTRY_DIAL))?.code || 'IN';
   const dial = countryCode || DEFAULT_COUNTRY_DIAL;
 
@@ -216,22 +152,10 @@ export function ProfileSetupScreen() {
 
   const firstNameDraft = useRef(initialFirstName);
   const lastNameDraft = useRef(initialLastName);
-  const initialOnboardingStepRef = useRef(onboardingStep);
   const updateOnboardingDraftRef = useRef(updateOnboardingDraft);
   updateOnboardingDraftRef.current = updateOnboardingDraft;
   const hasLoadedRef = useRef(false);
   const isSubmittingRef = useRef(false);
-  const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
-  const [canScrollDown, setCanScrollDown] = useState(false);
-  const scrollLayoutHeight = useRef(0);
-  const scrollContentHeight = useRef(0);
-  const scrollOffsetY = useRef(0);
-
-  const checkScroll = (offsetY: number, layoutHeight: number, contentHeight: number) => {
-    const isScrollable = contentHeight > layoutHeight + 25;
-    const isAtBottom = offsetY >= contentHeight - layoutHeight - 35;
-    setCanScrollDown(isScrollable && !isAtBottom);
-  };
 
   useEffect(() => {
     if (onboardingStep >= 1 && onboardingStep <= 4 && onboardingStep !== step) {
@@ -240,11 +164,16 @@ export function ProfileSetupScreen() {
   }, [onboardingStep, step]);
 
   useEffect(() => {
-    scrollViewRef.current?.scrollTo({ y: 0, animated: false });
-    scrollOffsetY.current = 0;
-    setCanScrollDown(false);
     setError('');
   }, [step]);
+
+  // Stack keeps Setup mounted under OTP — clear leftover success locks on return.
+  useFocusEffect(
+    useCallback(() => {
+      setLoading(false);
+      isSubmittingRef.current = false;
+    }, []),
+  );
 
   // Load dynamic onboarding configuration and user's server-side progress
   useEffect(() => {
@@ -316,17 +245,13 @@ export function ProfileSetupScreen() {
             updateOnboardingDraftRef.current(serverUpdates);
           }
 
-          let serverStep = 1;
-          if (status.currentStep === 'EMPLOYMENT') {
-            serverStep = 2;
-          } else if (status.currentStep === 'FINANCIAL_PROFILE') {
-            serverStep = 3;
-          } else if (status.currentStep === 'READY_TO_COMPLETE') {
-            serverStep = 4;
-          }
-
-          const currentLocalStep = initialOnboardingStepRef.current || serverStep || 1;
-          const targetStep = hasRealName ? currentLocalStep : 1;
+          // Resume at the first incomplete step from saved server progress.
+          // Do not trust a stale local onboardingStep that skipped unsubmitted pages.
+          const targetStep = resolveSetupStepFromStatus(status, {
+            localHasRealName: hasRealName,
+            emailVerified,
+            phoneVerified,
+          });
 
           setStepState((current) => (current !== targetStep ? targetStep : current));
           setOnboardingStep(targetStep);
@@ -356,7 +281,7 @@ export function ProfileSetupScreen() {
         const meta = DEFAULT_EMPLOYMENT_METADATA[typeKey] || {
           label: item.fieldLabel.split(' ')[0] || item.type,
           detail: `${item.fieldLabel} income`,
-          icon: 'briefcase-outline' as const,
+          lottie: 'briefcase' as const,
           income: item.fieldLabel,
         };
         return {
@@ -364,7 +289,7 @@ export function ProfileSetupScreen() {
           backendType: typeKey,
           label: meta.label,
           detail: meta.detail,
-          icon: meta.icon,
+          lottie: meta.lottie,
           income: item.fieldLabel || meta.income,
         };
       });
@@ -382,6 +307,43 @@ export function ProfileSetupScreen() {
     [employmentOptions, onboardingDraft.employmentType],
   );
 
+  // Verified contacts — only show phone when it is actually linked (never a stale leftover).
+  const emailValue = onboardingDraft.email || (verificationChannel === 'email' ? verificationTarget : '');
+  const isEmailVerified = Boolean(
+    emailVerified
+    || serverStatus?.isEmailVerified
+    || (verificationChannel === 'email' && Boolean(verificationTarget || onboardingDraft.email))
+  );
+  // Prefer local phoneVerified so a just-completed setup OTP is not overwritten by stale status.
+  // With OTP skipped, phone presence (draft/session/server) also counts as linked.
+  const linkedPhoneRaw = (
+    serverStatus?.profile?.phone
+    || onboardingDraft.phone
+    || phone
+    || ''
+  ).trim();
+  const isPhoneVerified = Boolean(
+    phoneVerified
+    || serverStatus?.isPhoneVerified
+    || (!REQUIRE_MOBILE_OTP_IN_SETUP && linkedPhoneRaw !== '')
+  );
+  const hasLinkedPhone = isPhoneVerified || linkedPhoneRaw !== '';
+  const rawVerifiedPhone = hasLinkedPhone ? linkedPhoneRaw : '';
+  const phoneDigits = rawVerifiedPhone.replace(/\D/g, '');
+  const dialDigits = dial.replace(/\D/g, '');
+  const localPhone = dialDigits && phoneDigits.startsWith(dialDigits)
+    ? phoneDigits.slice(dialDigits.length)
+    : phoneDigits;
+  const phoneValue = localPhone
+    ? `${dial} ${localPhone.slice(0, 5)} ${localPhone.slice(5)}`.trim()
+    : '';
+  const needsMobileNumber = REQUIRE_MOBILE_IN_SETUP && !hasLinkedPhone;
+  const needsMobileOtp = needsMobileNumber && REQUIRE_MOBILE_OTP_IN_SETUP;
+  const mobileDigits = mobileDraft.replace(/\D/g, '');
+  const isMobileReady = dial === '+91'
+    ? isValidIndianMobile(mobileDigits, dial)
+    : /^\d{8,15}$/.test(mobileDigits);
+
   const next = async () => {
     if (loading || isSubmittingRef.current) return;
     isSubmittingRef.current = true;
@@ -398,9 +360,7 @@ export function ProfileSetupScreen() {
         return;
       }
       const emailToSubmit = onboardingDraft.email.trim().toLowerCase() || (verificationChannel === 'email' ? verificationTarget : '');
-      const needsMobileLink = !isPhoneVerified;
-      const mobileDigits = mobileDraft.replace(/\D/g, '');
-      if (needsMobileLink) {
+      if (needsMobileNumber) {
         const mobileOk = dial === '+91'
           ? isValidIndianMobile(mobileDigits, dial)
           : /^\d{8,15}$/.test(mobileDigits);
@@ -412,8 +372,10 @@ export function ProfileSetupScreen() {
       }
 
       setLoading(true);
+      setAvatarPickerOpen(false);
+      let leftScreen = false;
       try {
-        if (needsMobileLink) {
+        if (needsMobileOtp) {
           // Verify ownership via SMS OTP, then attach phone and advance.
           updateOnboardingDraft({ phone: mobileDigits, firstName, lastName, email: emailToSubmit });
           setPhoneCredentials(dial, mobileDigits);
@@ -429,7 +391,26 @@ export function ProfileSetupScreen() {
             res.data?.challengeId,
             'setup',
           );
+          leftScreen = true;
           setAuthPhase('otp');
+          // Keep locked until OTP mounts — clearing here allows a duplicate start OTP.
+          return;
+        }
+
+        if (needsMobileNumber) {
+          // Collect + validate mobile without SMS OTP (dev / temporary).
+          updateOnboardingDraft({ phone: mobileDigits, firstName, lastName, email: emailToSubmit });
+          setPhoneCredentials(dial, mobileDigits);
+          await onboardingApi.updateProfile({
+            firstName,
+            lastName,
+            email: emailToSubmit || undefined,
+            phone: mobileDigits,
+            countryCode: countryIso,
+          });
+          // Backend onboarding status treats phone presence as linked.
+          setPhoneVerified(true);
+          setStep(2);
           return;
         }
 
@@ -449,8 +430,10 @@ export function ProfileSetupScreen() {
             : 'Unable to connect. Check your internet connection and tap Retry.'),
         );
       } finally {
-        setLoading(false);
-        isSubmittingRef.current = false;
+        if (!leftScreen) {
+          setLoading(false);
+          isSubmittingRef.current = false;
+        }
       }
       return;
     }
@@ -538,6 +521,7 @@ export function ProfileSetupScreen() {
 
     // Step 4: Finalize and complete account activation
     setLoading(true);
+    let succeeded = false;
     try {
       const normalizedEmail = onboardingDraft.email.trim().toLowerCase();
       const normalizedPhone = (onboardingDraft.phone || phone).trim();
@@ -555,15 +539,20 @@ export function ProfileSetupScreen() {
         avatarId: selectedAvatarId,
       });
       await applyAuthSession(response);
+      succeeded = true;
+      // Keep locked until main app mounts.
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Unable to complete your account');
     } finally {
-      setLoading(false);
-      isSubmittingRef.current = false;
+      if (!succeeded) {
+        setLoading(false);
+        isSubmittingRef.current = false;
+      }
     }
   };
 
   const goBack = () => {
+    if (loading) return;
     if (step === 1) {
       // Leave incomplete onboarding cleanly — do not dump a live session onto Email/Mobile.
       void logout();
@@ -571,36 +560,6 @@ export function ProfileSetupScreen() {
     }
     setStep(step - 1);
   };
-
-  // Verified contacts — only show phone when it is actually verified (never a stale leftover).
-  const emailValue = onboardingDraft.email || (verificationChannel === 'email' ? verificationTarget : '');
-  const isEmailVerified = Boolean(
-    emailVerified
-    || serverStatus?.isEmailVerified
-    || (verificationChannel === 'email' && Boolean(verificationTarget || onboardingDraft.email))
-  );
-  // Prefer local phoneVerified so a just-completed setup OTP is not overwritten by stale status.
-  const isPhoneVerified = Boolean(
-    phoneVerified
-    || serverStatus?.isPhoneVerified
-    || Boolean(serverStatus?.profile?.phone)
-  );
-  const rawVerifiedPhone = isPhoneVerified
-    ? (serverStatus?.profile?.phone || onboardingDraft.phone || phone)
-    : '';
-  const phoneDigits = rawVerifiedPhone.replace(/\D/g, '');
-  const dialDigits = dial.replace(/\D/g, '');
-  const localPhone = dialDigits && phoneDigits.startsWith(dialDigits)
-    ? phoneDigits.slice(dialDigits.length)
-    : phoneDigits;
-  const phoneValue = localPhone
-    ? `${dial} ${localPhone.slice(0, 5)} ${localPhone.slice(5)}`.trim()
-    : '';
-  const needsMobileLink = !isPhoneVerified;
-  const mobileDigits = mobileDraft.replace(/\D/g, '');
-  const isMobileReady = dial === '+91'
-    ? isValidIndianMobile(mobileDigits, dial)
-    : /^\d{8,15}$/.test(mobileDigits);
 
   const verifiedContacts = [
     emailValue && emailValue.trim() !== '' ? {
@@ -630,7 +589,7 @@ export function ProfileSetupScreen() {
         currentLast.toLowerCase() !== 'user'
       );
       if (!namesOk) return false;
-      if (needsMobileLink) return isMobileReady;
+      if (needsMobileNumber) return isMobileReady;
       return true;
     }
     if (activeStep === 2) {
@@ -643,766 +602,928 @@ export function ProfileSetupScreen() {
     return true;
   })();
 
-  const stepMeta = [
-    { label: 'Profile', name: 'PROFILE' },
-    { label: 'Work', name: 'WORK' },
-    { label: 'Money', name: 'MONEY' },
-    { label: 'Review', name: 'REVIEW' },
-  ];
 
-  const heroDetails = {
-    1: {
-      title: 'First, the basics',
-      subtitle: 'A few details help us make your money space feel like yours.',
-    },
-    2: {
-      title: 'How do you earn?',
-      subtitle: 'Choose what fits best. You can update this any time.',
-    },
-    3: {
-      title: 'Start with what you have',
-      subtitle: 'Add your current cash and savings to give your money a clear starting point.',
-    },
-    4: {
-      title: 'Your money, your way',
-      subtitle: 'Take a quick look. You can go back and change anything before you begin.',
-    },
-  }[activeStep as 1 | 2 | 3 | 4] || {
-    title: '',
-    subtitle: '',
-  };
+  const hero = STEP_HERO[(activeStep as 1 | 2 | 3 | 4)] || STEP_HERO[1];
 
   const continueButtonText =
     activeStep === 1
-      ? (needsMobileLink ? 'Verify mobile' : 'Continue to Work')
-      : activeStep === 2 ? 'Continue to Money' :
-    activeStep === 3 ? 'Continue to Review' :
-    'Create account';
+      ? (needsMobileOtp ? 'Verify mobile' : 'Continue')
+      : activeStep === 2 ? 'Continue'
+      : activeStep === 3 ? 'Continue'
+      : 'Create account';
 
   const footerHint =
-    activeStep === 4 ? 'Ready to dive into your personalized finances.' : 'Your details stay private and secure.';
+    activeStep === 1 && needsMobileOtp
+      ? "We'll send a one-time code to confirm this number."
+      : null;
+
+  const reviewName = `${onboardingDraft.firstName} ${onboardingDraft.lastName}`.trim();
+  const reviewEmail = (onboardingDraft.email || '').trim();
+  const reviewPhoneDigits = (onboardingDraft.phone || phone || '').replace(/\D/g, '');
+  const reviewPhoneLocal = dialDigits && reviewPhoneDigits.startsWith(dialDigits)
+    ? reviewPhoneDigits.slice(dialDigits.length)
+    : reviewPhoneDigits;
+  const reviewPhoneDisplay = reviewPhoneLocal
+    ? `${dial} ${reviewPhoneLocal}`
+    : '';
+  const reviewIncome = formatINRInput(onboardingDraft.incomeRupees || '') || '0';
+  const reviewCash = formatINRInput(onboardingDraft.cashRupees || '') || '0';
+  const reviewSavings = formatINRInput(onboardingDraft.savingsRupees || '') || '0';
+
+  const selectedCountry =
+    countryCodes.find((item) => item.dial === dial) || countryCodes[0];
+
+  const firstNameValue =
+    onboardingDraft.firstName.trim().toLowerCase() === 'expensio'
+      ? ''
+      : onboardingDraft.firstName;
+  const lastNameValue =
+    onboardingDraft.lastName.trim().toLowerCase() === 'user'
+      ? ''
+      : onboardingDraft.lastName;
+
+  const emailContact = verifiedContacts.find((contact) => contact.id === 'email');
+  const phoneContact = verifiedContacts.find((contact) => contact.id === 'phone');
 
   return (
-    <KeyboardAvoidingView style={styles.profileScreen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScreenStatusBar surface="light" />
-      <View style={styles.profileFrame}>
-        <ScrollView
-          ref={scrollViewRef}
-          style={styles.profileFormScroll}
-          contentContainerStyle={[styles.profileContent, { paddingTop: insets.top + spacing.xs }]}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="interactive"
-          showsVerticalScrollIndicator={false}
-          onScroll={(e) => {
-            scrollOffsetY.current = e.nativeEvent.contentOffset.y;
-            checkScroll(scrollOffsetY.current, scrollLayoutHeight.current, scrollContentHeight.current);
-          }}
-          scrollEventThrottle={16}
-          onLayout={(e) => {
-            scrollLayoutHeight.current = e.nativeEvent.layout.height;
-            checkScroll(scrollOffsetY.current, scrollLayoutHeight.current, scrollContentHeight.current);
-          }}
-          onContentSizeChange={(_, height) => {
-            scrollContentHeight.current = height;
-            checkScroll(scrollOffsetY.current, scrollLayoutHeight.current, scrollContentHeight.current);
-          }}
-        >
-          {/* Shared Header */}
-          <ScreenHeader
-            tone="light"
-            onBack={goBack}
-            backAccessibilityLabel={step === 1 ? 'Back to sign in' : 'Go back to previous step'}
-            showBrand
-            rightElement={(
-              <View style={styles.stepCount}>
-                <Text style={styles.stepCountText}>{String(activeStep).padStart(2, '0')}</Text>
-                <Text style={styles.stepCountDivider}>/</Text>
-                <Text style={styles.stepCountMuted}>04</Text>
+    <>
+      <AuthScaffold
+        key={`setup-step-${activeStep}`}
+        onBack={goBack}
+        backA11yLabel={step === 1 ? 'Back to sign in' : 'Go back to previous step'}
+        busy={loading}
+        step={activeStep}
+        totalSteps={4}
+        titleLine1={hero.titleLine1}
+        titleAccent={hero.titleAccent}
+        subtitle={hero.subtitle}
+        heroExtra={
+          activeStep === 1 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Change avatar"
+              accessibilityState={{ disabled: loading }}
+              disabled={loading}
+              onPress={() => {
+                if (loading) return;
+                setAvatarPickerOpen(true);
+              }}
+              style={[styles.heroAvatarBlock, loading && styles.heroAvatarDisabled]}
+            >
+              <View style={styles.heroAvatarRing}>
+                <CartoonAvatar id={selectedAvatarId} size={120} />
               </View>
-            )}
-          />
-
-          {/* Progress Bar with sequential smooth filling animation */}
-          <SequentialProgressBar
-            activeStep={activeStep}
-            stepMeta={stepMeta}
-          />
-
-          {/* Hero Section (No badge pill) */}
-          <View style={styles.profileHero}>
-            <Text style={styles.profileTitle}>{heroDetails.title}</Text>
-            <Text style={styles.profileSubtitle}>{heroDetails.subtitle}</Text>
+              <Text style={styles.heroAvatarHint}>
+                {loading ? 'Saving…' : 'Tap to change avatar'}
+              </Text>
+            </Pressable>
+          ) : activeStep === 2 || activeStep === 4 ? null : (
+            <AuthHeroVisual kind={hero.visual} />
+          )
+        }
+        footer={(
+          <View style={[styles.footerBlock, activeStep === 4 && styles.footerBlockReview]}>
+            {error ? (
+              <Text accessibilityRole="alert" style={styles.inlineError}>{error}</Text>
+            ) : null}
+            <PrimaryButton
+              title={error ? 'Retry' : continueButtonText}
+              disabled={!canContinue || loading}
+              loading={loading}
+              onPress={() => void next()}
+            />
+            {footerHint ? <Text style={styles.footerHint}>{footerHint}</Text> : null}
           </View>
-
-          {/* Step 1: Profile Information */}
+        )}
+      >
+        <Animated.View
+          key={`step-body-${activeStep}`}
+          entering={FadeInDown.duration(authMotion.collapse + 60).easing(Easing.out(Easing.cubic))}
+          style={[styles.form, activeStep === 4 && styles.formReview]}
+        >
           {activeStep === 1 ? (
-            <View style={styles.profileCard}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Choose your profile avatar"
-                onPress={() => setAvatarPickerOpen(true)}
-                style={styles.photoRow}
-              >
-                <View style={styles.avatar}>
-                  <CartoonAvatar id={selectedAvatarId} size={68} />
-                </View>
-                <View style={styles.photoCopy}>
-                  <Text style={styles.photoTitle}>Your profile avatar</Text>
-                  <Text style={styles.photoHint}>Choose a cartoon character that represents you.</Text>
-                </View>
-                <View style={styles.photoAction}>
-                  <Ionicons name="color-palette-outline" size={19} color={colors.accentDark} />
-                </View>
-              </Pressable>
-
-              <View style={styles.formDivider} />
-              <Text style={styles.formSectionTitle}>What should we call you?</Text>
+            <>
               <View style={styles.nameRow}>
-                <ProfileNameField
-                  label="First name"
-                  value={onboardingDraft.firstName.trim().toLowerCase() === 'expensio' ? '' : onboardingDraft.firstName}
-                  placeholder="Apeksha"
-                  accessibilityLabel="First name"
-                  onChangeText={(value) => { firstNameDraft.current = value; }}
-                  onCommit={(value) => updateOnboardingDraft({ firstName: value })}
-                />
-                <ProfileNameField
-                  label="Last name"
-                  value={onboardingDraft.lastName.trim().toLowerCase() === 'user' ? '' : onboardingDraft.lastName}
-                  placeholder="Doe"
-                  accessibilityLabel="Last name"
-                  onChangeText={(value) => { lastNameDraft.current = value; }}
-                  onCommit={(value) => updateOnboardingDraft({ lastName: value })}
-                />
+                <View style={styles.nameHalf}>
+                  <Field
+                    label="First name"
+                    value={firstNameValue}
+                    placeholder="Apeksha"
+                    autoCapitalize="words"
+                    autoCorrect={false}
+                    accessibilityLabel="First name"
+                    editable={!loading}
+                    onChangeText={(value) => {
+                      if (loading) return;
+                      firstNameDraft.current = value;
+                      updateOnboardingDraft({ firstName: value });
+                    }}
+                  />
+                </View>
+                <View style={styles.nameHalf}>
+                  <Field
+                    label="Last name"
+                    value={lastNameValue}
+                    placeholder="Doe"
+                    autoCapitalize="words"
+                    autoCorrect={false}
+                    accessibilityLabel="Last name"
+                    editable={!loading}
+                    onChangeText={(value) => {
+                      if (loading) return;
+                      lastNameDraft.current = value;
+                      updateOnboardingDraft({ lastName: value });
+                    }}
+                  />
+                </View>
               </View>
 
-              {verifiedContacts.length > 0 ? (
-                <>
-                  <View style={styles.contactSectionHeading}>
-                    <Text style={styles.formSectionTitle}>
-                      {verifiedContacts.length > 1 ? 'Verified contacts' : 'Verified contact'}
-                    </Text>
-                    <Text style={styles.contactSectionHint}>Locked for your security</Text>
-                  </View>
-                  <View style={styles.verifiedFields}>
-                    {verifiedContacts.map((contact) => (
-                      <ContactField
-                        key={contact.id}
-                        label={contact.label}
-                        value={contact.value}
-                        isVerified={contact.isVerified}
-                      />
-                    ))}
-                  </View>
-                </>
+              {emailContact ? (
+                <Field
+                  label="Email"
+                  value={emailContact.value}
+                  editable={false}
+                  accessibilityLabel="Email"
+                  leftElement={
+                    <View style={styles.contactIcon}>
+                      <Ionicons name="mail-outline" size={16} color={authColors.accent} />
+                    </View>
+                  }
+                  rightElement={
+                    emailContact.isVerified ? (
+                      <View style={styles.verifiedLottie} accessibilityLabel="Verified">
+                        <AuthLottieIcon kind="checkCircle" size={28} tone="forest" />
+                      </View>
+                    ) : null
+                  }
+                />
               ) : null}
 
-              {needsMobileLink ? (
-                <View style={styles.mobileSection}>
-                  <View style={styles.contactSectionHeading}>
-                    <Text style={styles.formSectionTitle}>Mobile number</Text>
-                    <Text style={styles.contactSectionHint}>Required · verify with OTP</Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.mobileInputRow,
-                      mobileFocused && styles.mobileInputRowFocused,
-                      error.toLowerCase().includes('mobile') && styles.mobileInputRowError,
-                    ]}
-                  >
-                    <View style={styles.mobileDialChip}>
-                      <Text style={styles.mobileDialText}>{dial}</Text>
+              {phoneContact ? (
+                <Field
+                  label="Mobile number"
+                  value={phoneContact.value}
+                  editable={false}
+                  accessibilityLabel="Mobile number"
+                  leftElement={
+                    <View style={styles.contactIcon}>
+                      <Ionicons name="call-outline" size={16} color={authColors.accent} />
                     </View>
-                    <TextInput
-                      accessibilityLabel="Mobile number"
-                      value={mobileDraft}
-                      onChangeText={(value) => {
-                        setError('');
-                        setMobileDraft(value.replace(/\D/g, '').slice(0, dial === '+91' ? 10 : 15));
-                      }}
-                      onFocus={() => setMobileFocused(true)}
-                      onBlur={() => setMobileFocused(false)}
-                      keyboardType="number-pad"
-                      autoComplete="tel"
-                      textContentType="telephoneNumber"
-                      maxLength={dial === '+91' ? 10 : 15}
-                      placeholder="9876543210"
-                      placeholderTextColor={colors.textTertiary}
-                      style={styles.mobileInput}
-                      {...(Platform.OS === 'android' ? { includeFontPadding: false, textAlignVertical: 'center' as const } : {})}
-                    />
-                  </View>
-                  <Text style={styles.mobileHelper}>We'll send a one-time code to confirm this number.</Text>
+                  }
+                  rightElement={
+                    phoneContact.isVerified ? (
+                      <View style={styles.verifiedLottie} accessibilityLabel="Verified">
+                        <AuthLottieIcon kind="checkCircle" size={28} tone="forest" />
+                      </View>
+                    ) : null
+                  }
+                />
+              ) : null}
+
+              {needsMobileNumber ? (
+                <View style={styles.section}>
+                  <PhoneField
+                    label="Mobile number"
+                    dial={dial}
+                    phone={mobileDraft}
+                    selected={selectedCountry as CountryCode}
+                    error={error.toLowerCase().includes('mobile') ? error : undefined}
+                    showValidCheck={isMobileReady}
+                    loading={loading}
+                    onDialChange={(nextDial, _country) => {
+                      if (loading) return;
+                      setPhoneCredentials(nextDial, mobileDraft);
+                    }}
+                    onPhoneChange={(value) => {
+                      if (loading) return;
+                      setError('');
+                      const digits = value.replace(/\D/g, '');
+                      setMobileDraft(digits.slice(0, dial === '+91' ? 10 : 15));
+                    }}
+                  />
                 </View>
               ) : null}
-            </View>
+            </>
           ) : null}
 
-          {/* Step 2: Work & Income */}
           {activeStep === 2 ? (
-            <View style={styles.workSection}>
+            <>
               <View style={styles.employmentGrid}>
-                {employmentOptions.map((item) => {
+                {employmentOptions.map((item, index) => {
                   const selected =
                     onboardingDraft.employmentType === item.value ||
                     onboardingDraft.employmentType?.toUpperCase() === item.backendType;
                   return (
-                    <Pressable
+                    <EmploymentTile
                       key={item.value}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked: selected }}
+                      item={item}
+                      selected={selected}
+                      index={index}
+                      disabled={loading}
                       onPress={() => {
+                        if (loading) return;
                         setError('');
                         updateOnboardingDraft({ employmentType: item.value });
-                        setTimeout(() => {
-                          scrollViewRef.current?.scrollToEnd({ animated: true });
-                        }, 80);
                       }}
-                      style={[styles.employmentCard, selected && styles.employmentActive]}
-                    >
-                      <View style={styles.employmentCardTop}>
-                        <View style={[styles.employmentIconWrap, selected && styles.employmentIconWrapActive]}>
-                          <Ionicons name={item.icon} size={20} color={selected ? colors.white : colors.accent} />
-                        </View>
-                        <View style={[styles.employmentSelection, selected && styles.employmentSelectionActive]}>
-                          {selected ? <Ionicons name="checkmark" size={13} color={colors.accentDark} /> : null}
-                        </View>
-                      </View>
-                      <Text style={[styles.employmentLabel, selected && styles.activeText]}>{item.label}</Text>
-                      <Text style={[styles.employmentDetail, selected && styles.employmentDetailActive]}>{item.detail}</Text>
-                    </Pressable>
+                    />
                   );
                 })}
               </View>
 
-              <View style={styles.incomePanel}>
-                <View style={styles.incomePanelHeading}>
-                  <View style={styles.incomeHeadingCopy}>
-                    <Text style={styles.incomeEyebrow}>A QUICK ESTIMATE</Text>
-                    <Text style={styles.incomeTitle}>Your typical monthly income</Text>
-                  </View>
-                  <View style={styles.incomeAccent}>
-                    <Ionicons name="trending-up" size={18} color={colors.accentDark} />
-                  </View>
-                </View>
-                <CurrencyInput
-                  label={selectedEmployment.income}
-                  value={Number(onboardingDraft.incomeRupees) || 0}
-                  onChangeValue={(value) => updateOnboardingDraft({ incomeRupees: String(Math.max(0, Math.trunc(value))) })}
-                  variant="card"
-                  currencySymbol={currencySymbol}
-                />
-                <Text style={styles.incomeHint}>An estimate is all you need to get started.</Text>
-              </View>
-            </View>
+              <IncomeAmountCard
+                label={selectedEmployment.income}
+                value={Number(onboardingDraft.incomeRupees) || 0}
+                currencySymbol={currencySymbol}
+                disabled={loading}
+                onChangeValue={(value) =>
+                  updateOnboardingDraft({ incomeRupees: String(Math.max(0, Math.trunc(value))) })
+                }
+              />
+            </>
           ) : null}
 
-          {/* Step 3: Balances */}
           {activeStep === 3 ? (
-            <View style={styles.moneySection}>
-              <View style={styles.moneyPrivacyNote}>
-                <Ionicons name="lock-closed-outline" size={16} color={colors.accent} />
-                <Text style={styles.moneyPrivacyText}>Your balances are self-reported and editable.</Text>
-              </View>
-
-              <View style={styles.moneyFields}>
-                <CurrencyInput
-                  label="Cash balance"
-                  value={Number(onboardingDraft.cashRupees) || 0}
-                  onChangeValue={(value) => updateOnboardingDraft({ cashRupees: String(Math.max(0, Math.trunc(value))) })}
-                  variant="card"
-                  icon="cash-outline"
-                  currencySymbol={currencySymbol}
-                />
-                <CurrencyInput
-                  label="Savings amount"
-                  value={Number(onboardingDraft.savingsRupees) || 0}
-                  onChangeValue={(value) => updateOnboardingDraft({ savingsRupees: String(Math.max(0, Math.trunc(value))) })}
-                  variant="card"
-                  icon="leaf-outline"
-                  currencySymbol={currencySymbol}
-                />
-              </View>
+            <View style={styles.balancesStack}>
+              <IncomeAmountCard
+                label="Cash"
+                hint="Money you keep handy"
+                mark="activity"
+                value={Number(onboardingDraft.cashRupees) || 0}
+                currencySymbol={currencySymbol}
+                disabled={loading}
+                onChangeValue={(value) =>
+                  updateOnboardingDraft({ cashRupees: String(Math.max(0, Math.trunc(value))) })
+                }
+              />
+              <View style={styles.balancesDivider} />
+              <IncomeAmountCard
+                label="Savings"
+                hint="Set aside for later"
+                mark="bookmark"
+                value={Number(onboardingDraft.savingsRupees) || 0}
+                currencySymbol={currencySymbol}
+                disabled={loading}
+                onChangeValue={(value) =>
+                  updateOnboardingDraft({ savingsRupees: String(Math.max(0, Math.trunc(value))) })
+                }
+              />
             </View>
           ) : null}
 
-          {/* Step 4: Review */}
           {activeStep === 4 ? (
-            <View style={styles.reviewSection}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Edit profile details"
-                onPress={() => setStep(1)}
-                style={styles.reviewProfileCard}
-              >
-                <View style={styles.reviewProfileTop}>
-                  <View style={styles.reviewAvatar}>
-                    <CartoonAvatar id={selectedAvatarId} size={50} />
-                  </View>
-                  <View style={styles.reviewProfileIdentity}>
-                    <Text style={styles.reviewProfileEyebrow}>YOUR PROFILE</Text>
-                    <Text style={styles.reviewProfileName}>
-                      {onboardingDraft.firstName} {onboardingDraft.lastName}
-                    </Text>
-                  </View>
-                  <View style={styles.reviewEditButton}>
-                    <Ionicons name="create-outline" size={17} color={colors.white} />
-                  </View>
+            <View style={styles.reviewStack}>
+              <View style={styles.reviewProfile}>
+                <View style={styles.reviewAvatar}>
+                  <CartoonAvatar id={selectedAvatarId} size={52} />
                 </View>
-                <View style={styles.reviewProfileDivider} />
-                {onboardingDraft.email ? (
-                  <View style={styles.reviewContactRow}>
-                    <Ionicons name="mail-outline" size={15} color={colors.surprise} />
-                    <Text style={styles.reviewContactText} numberOfLines={1}>{onboardingDraft.email}</Text>
-                  </View>
-                ) : null}
-                {(onboardingDraft.phone || phone) ? (
-                  <View style={styles.reviewContactRow}>
-                    <Ionicons name="call-outline" size={15} color={colors.surprise} />
-                    <Text style={styles.reviewContactText} numberOfLines={1}>{onboardingDraft.phone || phone}</Text>
-                  </View>
-                ) : null}
-              </Pressable>
+                <View style={styles.reviewIdentity}>
+                  <Text style={styles.reviewName} numberOfLines={1}>{reviewName}</Text>
+                  {reviewEmail ? (
+                    <Text style={styles.reviewMeta} numberOfLines={1}>{reviewEmail}</Text>
+                  ) : null}
+                  {reviewPhoneDisplay ? (
+                    <Text style={styles.reviewMeta} numberOfLines={1}>{reviewPhoneDisplay}</Text>
+                  ) : null}
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit profile details"
+                  accessibilityState={{ disabled: loading }}
+                  disabled={loading}
+                  hitSlop={10}
+                  onPress={() => {
+                    if (loading) return;
+                    setStep(1);
+                  }}
+                >
+                  <Text style={[styles.editLink, loading && styles.editLinkDisabled]}>Edit</Text>
+                </Pressable>
+              </View>
 
-              <View style={styles.reviewMoneyCard}>
-                <View style={styles.reviewMoneyHeader}>
-                  <View style={styles.reviewMoneyIcon}>
-                    <Ionicons name="briefcase-outline" size={17} color={colors.accent} />
+              <View style={styles.reviewDivider} />
+
+              <View style={styles.reviewBlock}>
+                <View style={styles.reviewBlockHead}>
+                  <View style={styles.incomeMark}>
+                    <AuthLottieIcon
+                      kind={selectedEmployment.lottie}
+                      size={18}
+                      compact
+                      tone="forest"
+                      loop={false}
+                    />
                   </View>
-                  <View style={styles.reviewMoneyHeaderCopy}>
-                    <Text style={styles.reviewMoneyTitle}>Work & income</Text>
-                    <Text style={styles.reviewMoneySubtitle}>{selectedEmployment.label}</Text>
+                  <View style={styles.reviewBlockCopy}>
+                    <Text style={styles.incomeCardLabel}>{selectedEmployment.label}</Text>
+                    <Text style={styles.incomeCardHint}>Monthly income</Text>
                   </View>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Edit work and income"
-                    onPress={() => setStep(2)}
-                    style={styles.reviewTextAction}
+                    accessibilityState={{ disabled: loading }}
+                    disabled={loading}
+                    hitSlop={10}
+                    onPress={() => {
+                      if (loading) return;
+                      setStep(2);
+                    }}
                   >
-                    <Text style={styles.reviewTextActionLabel}>Edit</Text>
+                    <Text style={[styles.editLinkMuted, loading && styles.editLinkDisabled]}>Edit</Text>
                   </Pressable>
                 </View>
-                <View style={styles.reviewIncomeAmount}>
-                  <Text style={styles.reviewAmountLabel}>{selectedEmployment.income}</Text>
-                  <Text style={styles.reviewAmountValue}>
-                    {currencySymbol}{formatINRInput(onboardingDraft.incomeRupees || '0') || '0'}
-                    <Text style={styles.reviewAmountSuffix}> / month</Text>
-                  </Text>
+                <Text style={styles.reviewHeroAmount}>
+                  {currencySymbol}{reviewIncome}
+                  <Text style={styles.reviewHeroAmountSuffix}> / mo</Text>
+                </Text>
+              </View>
+
+              <View style={styles.reviewDivider} />
+
+              <View style={styles.reviewBlock}>
+                <View style={styles.reviewBlockHead}>
+                  <View style={styles.incomeMark}>
+                    <AuthLottieIcon kind="creditCard" size={18} compact tone="forest" loop={false} />
+                  </View>
+                  <View style={styles.reviewBlockCopy}>
+                    <Text style={styles.incomeCardLabel}>Balances</Text>
+                    <Text style={styles.incomeCardHint}>Cash and savings</Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Edit balances"
+                    accessibilityState={{ disabled: loading }}
+                    disabled={loading}
+                    hitSlop={10}
+                    onPress={() => {
+                      if (loading) return;
+                      setStep(3);
+                    }}
+                  >
+                    <Text style={[styles.editLinkMuted, loading && styles.editLinkDisabled]}>Edit</Text>
+                  </Pressable>
                 </View>
-                <View style={styles.reviewBalanceRow}>
+                <View style={styles.reviewBalances}>
                   <View style={styles.reviewBalanceTile}>
-                    <Ionicons name="cash-outline" size={16} color={colors.accent} />
-                    <Text style={styles.reviewBalanceLabel}>Cash</Text>
-                    <Text style={styles.reviewBalanceValue}>
-                      {currencySymbol}{formatINRInput(onboardingDraft.cashRupees || '0') || '0'}
+                    <View style={styles.reviewBalanceHead}>
+                      <View style={styles.incomeMark}>
+                        <AuthLottieIcon kind="activity" size={16} compact tone="forest" loop={false} />
+                      </View>
+                      <Text style={styles.incomeCardLabel}>Cash</Text>
+                    </View>
+                    <Text style={styles.reviewBalanceAmount}>
+                      {currencySymbol}{reviewCash}
                     </Text>
                   </View>
                   <View style={styles.reviewBalanceTile}>
-                    <Ionicons name="leaf-outline" size={16} color={colors.accent} />
-                    <Text style={styles.reviewBalanceLabel}>Savings</Text>
-                    <Text style={styles.reviewBalanceValue}>
-                      {currencySymbol}{formatINRInput(onboardingDraft.savingsRupees || '0') || '0'}
+                    <View style={styles.reviewBalanceHead}>
+                      <View style={styles.incomeMark}>
+                        <AuthLottieIcon kind="bookmark" size={16} compact tone="forest" loop={false} />
+                      </View>
+                      <Text style={styles.incomeCardLabel}>Savings</Text>
+                    </View>
+                    <Text style={styles.reviewBalanceAmount}>
+                      {currencySymbol}{reviewSavings}
                     </Text>
                   </View>
                 </View>
               </View>
             </View>
           ) : null}
-        </ScrollView>
+        </Animated.View>
+      </AuthScaffold>
 
-        {/* Unified Pinned Footer */}
-        <View style={[styles.profileFooter, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
-          {canScrollDown ? (
-            <LinearGradient
-              colors={[colors.backgroundTransparent, colors.background]}
-              pointerEvents="none"
-              style={styles.bottomScrollFade}
-            />
-          ) : null}
-          {error ? <Text accessibilityRole="alert" style={styles.profileError}>{error}</Text> : null}
-          <PrimaryButton
-            title={error ? 'Retry' : continueButtonText}
-            variant="primary"
-            disabled={!canContinue || loading}
-            loading={loading}
-            onPress={() => void next()}
-          />
-          <Text style={styles.profileFooterHint}>{footerHint}</Text>
-        </View>
+      <AvatarPickerBottomSheet
+        visible={avatarPickerOpen && !loading}
+        selectedAvatarId={selectedAvatarId}
+        onSelect={(avatarId) => {
+          if (loading) return;
+          setSelectedAvatarId(avatarId);
+          void saveAvatarPreference(avatarId).catch((err) => {
+            logger.warn('Could not save avatar preference', err);
+          });
+        }}
+        onClose={() => setAvatarPickerOpen(false)}
+      />
+    </>
+  );
+}
 
-        {/* Animated Avatar Picker Bottom Sheet */}
-        <AvatarPickerBottomSheet
-          visible={avatarPickerOpen}
-          selectedAvatarId={selectedAvatarId}
-          onSelect={(avatarId) => {
-            setSelectedAvatarId(avatarId);
-            void saveAvatarPreference(avatarId).catch((err) => {
-              logger.warn('Could not save avatar preference', err);
-            });
-          }}
-          onClose={() => setAvatarPickerOpen(false)}
+function EmploymentTile({
+  item,
+  selected,
+  index,
+  disabled = false,
+  onPress,
+}: {
+  item: EmploymentOption;
+  selected: boolean;
+  index: number;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  const scale = useSharedValue(1);
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+
+  return (
+    <AnimatedPressable
+      accessibilityRole="radio"
+      accessibilityLabel={`${item.label}. ${item.detail}`}
+      accessibilityState={{ checked: selected, disabled }}
+      disabled={disabled}
+      onPress={() => {
+        if (disabled) return;
+        scale.value = withTiming(0.96, { duration: 80 }, () => {
+          scale.value = withTiming(1, { duration: 120 });
+        });
+        onPress();
+      }}
+      entering={FadeIn.delay(index * 40).duration(180)}
+      style={[
+        styles.employmentTile,
+        selected && styles.employmentTileActive,
+        disabled && styles.employmentTileDisabled,
+        animatedStyle,
+      ]}
+    >
+      <View style={[styles.employmentIcon, selected && styles.employmentIconActive]}>
+        <AuthLottieIcon
+          kind={item.lottie}
+          size={22}
+          compact
+          loop={selected}
+          tone={selected ? 'lime' : 'forest'}
         />
       </View>
-    </KeyboardAvoidingView>
+      <Text style={[styles.employmentLabel, selected && styles.employmentLabelActive]}>
+        {item.label}
+      </Text>
+    </AnimatedPressable>
+  );
+}
+
+function IncomeAmountCard({
+  label,
+  hint,
+  mark,
+  align = 'center',
+  value,
+  currencySymbol,
+  disabled = false,
+  onChangeValue,
+}: {
+  label: string;
+  hint?: string;
+  mark?: AuthLottieKind;
+  align?: 'left' | 'center';
+  value: number;
+  currencySymbol: string;
+  disabled?: boolean;
+  onChangeValue: (value: number) => void;
+}) {
+  const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
+  const [focused, setFocused] = useState(false);
+  const cursorOpacity = useRef(new RNAnimated.Value(1)).current;
+  const display = value > 0 ? formatINRInput(String(value)) : '';
+  const isLeft = align === 'left';
+
+  useEffect(() => {
+    if (disabled) {
+      inputRef.current?.blur();
+      setFocused(false);
+    }
+  }, [disabled]);
+
+  useEffect(() => {
+    if (!focused || disabled) {
+      cursorOpacity.setValue(0);
+      return;
+    }
+    cursorOpacity.setValue(1);
+    const animation = RNAnimated.loop(
+      RNAnimated.sequence([
+        RNAnimated.delay(450),
+        RNAnimated.timing(cursorOpacity, { toValue: 0, duration: 350, useNativeDriver: true }),
+        RNAnimated.timing(cursorOpacity, { toValue: 1, duration: 350, useNativeDriver: true }),
+      ]),
+    );
+    animation.start();
+    return () => animation.stop();
+  }, [cursorOpacity, disabled, focused]);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${label} input field`}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={() => {
+        if (disabled) return;
+        inputRef.current?.focus();
+      }}
+      style={[styles.incomeCard, isLeft && styles.incomeCardLeft, disabled && styles.incomeCardDisabled]}
+    >
+      <View style={styles.incomeCardHead}>
+        {mark ? (
+          <View style={styles.incomeMark}>
+            <AuthLottieIcon kind={mark} size={18} compact tone="forest" loop={false} />
+          </View>
+        ) : null}
+        <View style={styles.incomeCardCopy}>
+          <Text style={styles.incomeCardLabel}>{label}</Text>
+          {hint ? <Text style={styles.incomeCardHint}>{hint}</Text> : null}
+        </View>
+      </View>
+
+      <View
+        style={[
+          styles.incomeAmountStage,
+          isLeft ? styles.incomeAmountStageLeft : styles.incomeAmountStageCenter,
+        ]}
+      >
+        <Animated.View
+          pointerEvents="none"
+          layout={
+            isLeft
+              ? undefined
+              : LinearTransition.duration(180).easing(Easing.out(Easing.cubic))
+          }
+          style={[
+            styles.incomeAmountCluster,
+            isLeft ? styles.incomeAmountClusterLeft : styles.incomeAmountClusterCenter,
+          ]}
+        >
+          <Text style={styles.incomeCurrency}>{currencySymbol}</Text>
+          <Text
+            style={[
+              styles.incomeAmountText,
+              display ? styles.incomeAmountValue : styles.incomeAmountPlaceholder,
+            ]}
+          >
+            {display || '0'}
+          </Text>
+          {focused ? (
+            <RNAnimated.View
+              style={[styles.incomeCursor, { opacity: cursorOpacity }]}
+            />
+          ) : null}
+        </Animated.View>
+        <TextInput
+          ref={inputRef}
+          value={display}
+          editable={!disabled}
+          onChangeText={(text) => {
+            if (disabled) return;
+            onChangeValue(parseINRInput(text));
+          }}
+          onFocus={() => {
+            if (disabled) return;
+            setFocused(true);
+          }}
+          onBlur={() => setFocused(false)}
+          keyboardType="numeric"
+          caretHidden
+          selectTextOnFocus={false}
+          autoCorrect={false}
+          spellCheck={false}
+          style={[
+            styles.incomeTransparentInput,
+            isLeft && styles.incomeTransparentInputLeft,
+          ]}
+        />
+      </View>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  fontLoading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
-  profileScreen: { flex: 1, backgroundColor: colors.background },
-  profileFrame: { flex: 1, width: '100%', maxWidth: layout.maxContentWidth, alignSelf: 'center' },
-  profileContent: { flexGrow: 1, paddingHorizontal: layout.screenMargin, paddingBottom: spacing.lg, gap: spacing.lg },
-  stepCount: {
-    minWidth: 56,
-    height: 34,
-    flexDirection: 'row',
+  form: {
+    gap: authSpacing.md,
+    paddingBottom: authSpacing.md,
+  },
+  formReview: {
+    gap: 0,
+    paddingBottom: authSpacing.sm,
+  },
+  balancesStack: {
+    gap: authSpacing.sm,
+  },
+  balancesDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: authColors.border,
+  },
+  footerBlock: {
+    gap: authSpacing.xs,
+  },
+  footerBlockReview: {
+    marginTop: authSpacing.md,
+    paddingTop: authSpacing.sm,
+  },
+  inlineError: {
+    ...authType.caption,
+    color: authColors.error,
+    fontFamily: fontFamilies.medium,
+  },
+  footerHint: {
+    ...authType.caption,
+    color: authColors.textSecondary,
+    textAlign: 'center',
+  },
+  heroAvatarBlock: {
+    alignSelf: 'center',
+    alignItems: 'center',
+    gap: authSpacing.xs,
+  },
+  heroAvatarDisabled: {
+    opacity: 0.55,
+  },
+  heroAvatarRing: {
+    width: 128,
+    height: 128,
+    borderRadius: 64,
+    borderWidth: 2.5,
+    borderColor: authColors.lime,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceMuted,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-  },
-  stepCountText: { ...typography.label, color: colors.accentDark, fontFamily: fontFamilies.extrabold },
-  stepCountDivider: { ...typography.label, color: colors.textTertiary },
-  stepCountMuted: { ...typography.label, color: colors.textSecondary },
-  progressWrap: { gap: spacing.xs },
-  progressMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  progressEyebrow: { ...typography.microTag, color: colors.textSecondary, letterSpacing: 1.2 },
-  progressCurrent: { ...typography.microTag, color: colors.accent, letterSpacing: 0.8 },
-  progressSegments: { flexDirection: 'row', gap: spacing.xxs },
-  progressSegmentTrack: { flex: 1, height: 5, borderRadius: radius.xs, backgroundColor: colors.border, overflow: 'hidden' },
-  progressSegmentFill: { height: '100%', borderRadius: radius.xs, backgroundColor: colors.accent },
-  progressLabels: { flexDirection: 'row', justifyContent: 'space-between' },
-  progressLabel: { ...typography.microTag, color: colors.textTertiary },
-  progressLabelActive: { color: colors.accentDark },
-  profileHero: { gap: spacing.xs, paddingTop: spacing.xxs },
-  profileTitle: { ...typography.h1, color: colors.accentDark },
-  profileSubtitle: { maxWidth: 330, ...typography.bodyMedium, color: colors.textSecondary },
-
-  // Step 1: Profile card
-  profileCard: {
-    padding: layout.cardPadding,
-    borderRadius: radius.xl,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: spacing.md,
-    ...shadows.soft,
-  },
-  photoRow: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  avatar: { width: 68, height: 68, borderRadius: radius.xl, alignItems: 'center', justifyContent: 'center', position: 'relative' },
-  photoCopy: { flex: 1, minWidth: 0, gap: spacing.xxs },
-  photoTitle: { ...typography.rowTitle, color: colors.accentDark },
-  photoHint: { ...typography.micro, color: colors.textSecondary },
-  photoAction: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' },
-  formDivider: { height: 1, backgroundColor: colors.borderLight },
-  formSectionTitle: { ...typography.rowTitle, color: colors.accentDark },
-  contactSectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
-  contactSectionHint: { ...typography.microTag, color: colors.textTertiary },
-  nameRow: { flexDirection: 'row', gap: spacing.xs },
-  nameFieldWrap: { flex: 1, minWidth: 0, gap: spacing.xs },
-  nameLabel: { ...typography.micro, color: colors.textSecondary, fontFamily: fontFamilies.bold },
-  nameInputWrap: {
-    height: layout.inputHeight,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.sm,
-    gap: spacing.xs,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.controlBorder,
-    backgroundColor: colors.background,
-  },
-  nameInputWrapFocused: {
-    borderColor: colors.accent,
-  },
-  nameInput: {
-    flex: 1,
-    height: '100%',
-    color: colors.accentDark,
-    fontSize: typography.captionMedium.fontSize,
-    fontFamily: fontFamilies.bold,
-    paddingVertical: 0,
-  },
-  verifiedFields: { gap: spacing.xs },
-  mobileSection: { gap: spacing.xs, marginTop: spacing.sm },
-  mobileInputRow: {
-    minHeight: layout.inputHeight,
-    borderRadius: radius.lg,
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: colors.controlBorder,
-    paddingHorizontal: spacing.sm,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  mobileInputRowFocused: {
-    borderColor: colors.accentDark,
-  },
-  mobileInputRowError: {
-    borderColor: colors.expense,
-  },
-  mobileDialChip: {
-    paddingHorizontal: spacing.xs,
-    paddingVertical: spacing.xxs,
-    borderRadius: radius.sm,
-    backgroundColor: colors.accentSoft,
-  },
-  mobileDialText: {
-    ...typography.captionMedium,
-    color: colors.accentDark,
-    fontFamily: fontFamilies.bold,
-  },
-  mobileInput: {
-    flex: 1,
-    minWidth: 0,
-    height: '100%',
-    ...textInputTypography(typography.body),
-    color: colors.textPrimary,
-    paddingVertical: 0,
-  },
-  mobileHelper: {
-    ...typography.micro,
-    color: colors.textSecondary,
-  },
-  contactField: {
-    minHeight: 58,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.md,
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  contactIcon: { width: 34, height: 34, borderRadius: radius.sm, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
-  contactCopy: { flex: 1, minWidth: 0, gap: 1 },
-  contactLabel: { ...typography.microTag, color: colors.textTertiary, letterSpacing: 0.7 },
-  contactValue: { ...typography.captionMedium, color: colors.accentDark, fontFamily: fontFamilies.bold },
-  verifiedBadge: { height: 24, borderRadius: radius.full, backgroundColor: colors.accentSoft, flexDirection: 'row', alignItems: 'center', gap: spacing.xxs, paddingHorizontal: spacing.xs },
-  verifiedText: { ...typography.microTag, color: colors.accent },
-
-  // Step 2: Work & income
-  workSection: { gap: spacing.md },
-  employmentGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
-  employmentCard: {
-    width: '48%',
-    minHeight: 118,
-    padding: spacing.sm,
-    borderRadius: radius.xl,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    justifyContent: 'space-between',
-  },
-  employmentActive: { backgroundColor: colors.accentDark, borderColor: colors.accentDark },
-  employmentCardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  employmentIconWrap: { width: 36, height: 36, borderRadius: radius.md, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
-  employmentIconWrapActive: { backgroundColor: colors.heroGlass },
-  employmentSelection: { width: 22, height: 22, borderRadius: radius.full, borderWidth: 1.5, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  employmentSelectionActive: { backgroundColor: colors.white, borderColor: colors.white },
-  employmentLabel: { ...typography.captionMedium, color: colors.accentDark, fontFamily: fontFamilies.bold, marginTop: spacing.xs },
-  employmentDetail: { ...typography.micro, color: colors.textSecondary },
-  employmentDetailActive: { color: colors.heroTextMuted },
-  activeText: { color: colors.white },
-  incomePanel: {
-    padding: layout.cardPadding,
-    gap: spacing.sm,
-    borderRadius: radius.xl,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    ...shadows.soft,
-  },
-  incomePanelHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
-  incomeHeadingCopy: { flex: 1, gap: 2 },
-  incomeEyebrow: { ...typography.microTag, color: colors.textSecondary, letterSpacing: 1.1 },
-  incomeTitle: { ...typography.rowTitle, color: colors.accentDark },
-  incomeAccent: { width: 38, height: 38, borderRadius: radius.md, backgroundColor: colors.toneLimeBg, alignItems: 'center', justifyContent: 'center' },
-  incomeHint: { ...typography.micro, color: colors.textSecondary },
-
-  // Step 3: Balances
-  moneySection: { gap: spacing.md },
-  moneyPrivacyNote: {
-    minHeight: 46,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  moneyPrivacyText: { ...typography.captionMedium, color: colors.textSecondary, flex: 1 },
-  moneyFields: { gap: spacing.sm },
-
-  // Step 4: Review
-  reviewSection: { gap: spacing.md },
-  reviewProfileCard: {
-    padding: layout.cardPadding,
-    borderRadius: radius.xl,
-    backgroundColor: colors.accentDark,
-    gap: spacing.sm,
-    ...shadows.card,
-  },
-  reviewProfileTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  reviewAvatar: {
-    width: 50,
-    height: 50,
-    borderRadius: radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: authColors.white,
     overflow: 'hidden',
   },
-  reviewProfileIdentity: { flex: 1, minWidth: 0, gap: 2 },
-  reviewProfileEyebrow: { ...typography.microTag, color: colors.heroTextMuted, letterSpacing: 0.9 },
-  reviewProfileName: { ...typography.h3, color: colors.white },
-  reviewEditButton: { width: 36, height: 36, borderRadius: radius.md, backgroundColor: colors.heroGlass, alignItems: 'center', justifyContent: 'center' },
-  reviewProfileDivider: { height: 1, backgroundColor: colors.heroGlassBorder, marginVertical: spacing.xxs },
-  reviewContactRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  reviewContactText: { ...typography.captionMedium, color: colors.heroText, flex: 1 },
-  reviewMoneyCard: {
-    padding: layout.cardPadding,
-    borderRadius: radius.xl,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: spacing.md,
-    ...shadows.soft,
+  heroAvatarHint: {
+    ...authType.caption,
+    color: authColors.heroTextMuted,
+    fontFamily: fontFamilies.medium,
   },
-  reviewMoneyHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  reviewMoneyIcon: { width: 38, height: 38, borderRadius: radius.md, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
-  reviewMoneyHeaderCopy: { flex: 1, gap: 2 },
-  reviewMoneyTitle: { ...typography.rowTitle, color: colors.accentDark },
-  reviewMoneySubtitle: { ...typography.caption, color: colors.textSecondary },
-  reviewTextAction: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xxs, borderRadius: radius.sm, backgroundColor: colors.surfaceMuted },
-  reviewTextActionLabel: { ...typography.captionMedium, color: colors.accentDark, fontFamily: fontFamilies.bold },
-  reviewIncomeAmount: { paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, borderRadius: radius.lg, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.borderLight, gap: spacing.xxs },
-  reviewAmountLabel: { ...typography.micro, color: colors.textSecondary },
-  reviewAmountValue: { ...typography.h2, color: colors.accentDark },
-  reviewAmountSuffix: { ...typography.caption, color: colors.textSecondary },
-  reviewBalanceRow: { flexDirection: 'row', gap: spacing.xs },
-  reviewBalanceTile: { flex: 1, minWidth: 0, padding: spacing.sm, borderRadius: radius.lg, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.borderLight, gap: spacing.xxs },
-  reviewBalanceLabel: { ...typography.micro, color: colors.textSecondary },
-  reviewBalanceValue: { ...typography.rowTitle, color: colors.accentDark },
-
-  // Unified Footer
-  profileFooter: {
+  nameRow: {
+    flexDirection: 'row',
+    gap: authSpacing.xs,
+  },
+  nameHalf: {
+    flex: 1,
+    minWidth: 0,
+  },
+  section: {
+    gap: authSpacing.xs,
+  },
+  contactIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: authColors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  verifiedLottie: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  employmentGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: authSpacing.sm,
+  },
+  employmentTile: {
+    width: '48%',
+    height: 92,
+    padding: authSpacing.sm,
+    borderRadius: authLayout.fieldRadius,
+    borderWidth: 1.5,
+    borderColor: authColors.border,
+    backgroundColor: authColors.white,
+    justifyContent: 'space-between',
+  },
+  employmentTileDisabled: {
+    opacity: 0.55,
+  },
+  employmentTileActive: {
+    borderColor: authColors.deepGreen,
+    backgroundColor: authColors.deepGreen,
+  },
+  employmentIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: authColors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  employmentIconActive: {
+    backgroundColor: 'rgba(198, 243, 107, 0.22)',
+  },
+  employmentLabel: {
+    ...authType.label,
+    color: authColors.textPrimary,
+    fontFamily: fontFamilies.bold,
+  },
+  employmentLabelActive: {
+    color: authColors.white,
+  },
+  incomeCardDisabled: {
+    opacity: 0.55,
+  },
+  incomeCard: {
+    gap: 12,
+  },
+  incomeCardLeft: {
+    gap: 12,
+  },
+  incomeCardHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: authSpacing.xs,
+  },
+  incomeMark: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: authColors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  incomeCardCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  incomeCardLabel: {
+    ...authType.label,
+    lineHeight: 18,
+    color: authColors.textPrimary,
+    fontFamily: fontFamilies.semibold,
+    textAlign: 'left',
+  },
+  incomeCardHint: {
+    ...authType.caption,
+    lineHeight: 16,
+    color: authColors.textSecondary,
+  },
+  incomeAmountStage: {
     position: 'relative',
-    paddingHorizontal: layout.screenMargin,
-    paddingTop: spacing.sm,
-    gap: spacing.xs,
-    backgroundColor: colors.background,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderLight,
+    minHeight: 44,
+    justifyContent: 'center',
   },
-  bottomScrollFade: {
-    position: 'absolute',
-    top: -spacing.xxxl,
-    left: 0,
-    right: 0,
-    height: spacing.xxxl,
-    zIndex: 10,
+  incomeAmountStageCenter: {
+    alignItems: 'center',
   },
-  profileFormScroll: { flex: 1, minHeight: 0 },
-  profileError: { ...typography.caption, color: colors.expense },
-  profileFooterHint: { ...typography.microTag, color: colors.textTertiary, textAlign: 'center' },
+  incomeAmountStageLeft: {
+    alignItems: 'flex-start',
+  },
+  incomeAmountCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 44,
+  },
+  incomeAmountClusterCenter: {
+    justifyContent: 'center',
+  },
+  incomeAmountClusterLeft: {
+    justifyContent: 'flex-start',
+  },
+  incomeCurrency: {
+    fontSize: 36,
+    lineHeight: 44,
+    letterSpacing: -1,
+    fontFamily: fontFamilies.extrabold,
+    color: authColors.deepGreen,
+    includeFontPadding: false,
+  },
+  incomeAmountText: {
+    fontSize: 36,
+    lineHeight: 44,
+    letterSpacing: -1,
+    fontFamily: fontFamilies.extrabold,
+    includeFontPadding: false,
+  },
+  incomeAmountValue: {
+    color: authColors.deepGreen,
+  },
+  incomeAmountPlaceholder: {
+    color: '#B7B2A6',
+  },
+  incomeCursor: {
+    width: 2.5,
+    height: 30,
+    borderRadius: 1,
+    backgroundColor: authColors.deepGreen,
+    marginLeft: 2,
+  },
+  incomeTransparentInput: {
+    ...StyleSheet.absoluteFillObject,
+    color: 'transparent',
+    backgroundColor: 'transparent',
+    fontSize: 36,
+    lineHeight: 44,
+    fontFamily: fontFamilies.extrabold,
+    paddingVertical: 0,
+    textAlign: 'center',
+  },
+  incomeTransparentInputLeft: {
+    textAlign: 'left',
+  },
+  reviewStack: {
+    gap: 0,
+  },
+  reviewProfile: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: authSpacing.sm,
+    paddingVertical: authSpacing.sm,
+  },
+  reviewAvatar: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    overflow: 'hidden',
+    borderWidth: 2,
+    borderColor: authColors.deepGreen,
+  },
+  reviewIdentity: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  reviewName: {
+    ...authType.titleCompact,
+    color: authColors.textPrimary,
+  },
+  reviewMeta: {
+    ...authType.caption,
+    color: authColors.textSecondary,
+  },
+  editLink: {
+    ...authType.label,
+    color: authColors.accent,
+    fontFamily: fontFamilies.bold,
+  },
+  editLinkMuted: {
+    ...authType.label,
+    color: authColors.accent,
+    fontFamily: fontFamilies.bold,
+  },
+  editLinkDisabled: {
+    opacity: 0.4,
+  },
+  reviewDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: authColors.border,
+    marginVertical: authSpacing.md,
+  },
+  reviewBlock: {
+    gap: authSpacing.sm,
+    paddingVertical: authSpacing.xs,
+  },
+  reviewBlockHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: authSpacing.sm,
+  },
+  reviewBlockCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  reviewHeroAmount: {
+    fontSize: 34,
+    lineHeight: 40,
+    letterSpacing: -1,
+    fontFamily: fontFamilies.extrabold,
+    color: authColors.deepGreen,
+    textAlign: 'center',
+    includeFontPadding: false,
+    marginTop: authSpacing.xs,
+  },
+  reviewHeroAmountSuffix: {
+    fontSize: 14,
+    lineHeight: 18,
+    fontFamily: fontFamilies.medium,
+    color: authColors.textSecondary,
+  },
+  reviewBalances: {
+    flexDirection: 'row',
+    gap: authSpacing.md,
+    marginTop: authSpacing.sm,
+  },
+  reviewBalanceTile: {
+    flex: 1,
+    minWidth: 0,
+    gap: 12,
+    paddingVertical: authSpacing.xs,
+  },
+  reviewBalanceHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: authSpacing.xs,
+  },
+  reviewBalanceAmount: {
+    fontSize: 22,
+    lineHeight: 28,
+    letterSpacing: -0.6,
+    fontFamily: fontFamilies.extrabold,
+    color: authColors.deepGreen,
+    textAlign: 'center',
+    includeFontPadding: false,
+  },
 });
-
-interface ContactFieldProps {
-  label: string;
-  value: string;
-  isVerified?: boolean;
-}
-
-function ContactField({ label, value, isVerified = true }: ContactFieldProps) {
-  if (!value || value === '—') return null;
-
-  return (
-    <View style={styles.contactField}>
-      <View style={styles.contactIcon}>
-        <Ionicons name="lock-closed-outline" size={16} color={colors.textSecondary} />
-      </View>
-      <View style={styles.contactCopy}>
-        <Text style={styles.contactLabel}>{label}</Text>
-        <Text style={styles.contactValue} numberOfLines={1} ellipsizeMode="tail">
-          {value}
-        </Text>
-      </View>
-      {isVerified ? (
-        <View style={styles.verifiedBadge}>
-          <Ionicons name="checkmark" size={12} color={colors.accent} />
-          <Text style={styles.verifiedText}>Verified</Text>
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-interface ProfileNameFieldProps {
-  label: string;
-  value: string;
-  placeholder: string;
-  accessibilityLabel: string;
-  onChangeText: (value: string) => void;
-  onCommit: (value: string) => void;
-}
-
-function ProfileNameField({
-  label,
-  value,
-  placeholder,
-  accessibilityLabel,
-  onChangeText,
-  onCommit,
-}: ProfileNameFieldProps) {
-  const [focused, setFocused] = useState(false);
-  const [text, setText] = useState(value);
-  const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
-
-  useEffect(() => {
-    setText(value);
-  }, [value]);
-
-  return (
-    <View style={styles.nameFieldWrap}>
-      <Text style={styles.nameLabel}>{label}</Text>
-      <View
-        style={[styles.nameInputWrap, focused && styles.nameInputWrapFocused]}
-        onTouchEnd={() => inputRef.current?.focus()}
-      >
-        <Ionicons
-          name="person-outline"
-          size={16}
-          color={colors.textTertiary}
-          pointerEvents="none"
-        />
-        <TextInput
-          ref={inputRef}
-          value={text}
-          onChangeText={(nextValue) => {
-            setText(nextValue);
-            onChangeText(nextValue);
-            onCommit(nextValue);
-          }}
-          placeholder={placeholder}
-          placeholderTextColor={colors.textTertiary}
-          autoCapitalize="words"
-          autoCorrect={false}
-          spellCheck={false}
-          keyboardType="default"
-          accessibilityLabel={accessibilityLabel}
-          style={styles.nameInput}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-        />
-      </View>
-    </View>
-  );
-}

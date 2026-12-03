@@ -1,13 +1,17 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { colors, spacing, typography } from '../../theme';
+import { authColors, authSpacing, authType } from '../../auth/tokens';
 
 interface AuthDividerProps {
   label?: string;
+  /** @deprecated Cream sheets always use the light divider. Kept for existing callers. */
   tone?: 'light' | 'dark';
 }
 
-export function AuthDivider({ label = 'or', tone = 'dark' }: AuthDividerProps) {
+/**
+ * Simple "or" divider for cream auth sheets.
+ */
+export function AuthDivider({ label = 'or', tone = 'light' }: AuthDividerProps) {
   const isDark = tone === 'dark';
   return (
     <View
@@ -27,27 +31,27 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.xxs,
+    gap: authSpacing.sm,
+    paddingVertical: authSpacing.xxs,
   },
   line: {
     flex: 1,
     height: StyleSheet.hairlineWidth,
   },
-  lineDark: {
-    backgroundColor: colors.heroBorder,
-  },
   lineLight: {
-    backgroundColor: colors.border,
+    backgroundColor: authColors.border,
+  },
+  lineDark: {
+    backgroundColor: authColors.heroBorder,
   },
   label: {
-    ...typography.captionMedium,
+    ...authType.label,
     textTransform: 'lowercase',
   },
-  labelDark: {
-    color: colors.heroTextSubtle,
-  },
   labelLight: {
-    color: colors.textSecondary,
+    color: authColors.textSecondary,
+  },
+  labelDark: {
+    color: authColors.heroTextSubtle,
   },
 });

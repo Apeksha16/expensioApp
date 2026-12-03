@@ -7,9 +7,10 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { authColors, authLayout, authSpacing, authType } from '../../auth/tokens';
 import { countryCodes } from '../../data/mock';
 import type { CountryCode } from '../../types';
-import { colors, layout, radius, spacing, textInputTypography, typography } from '../../theme';
+import { textInputTypography, typography } from '../../theme';
 import { BottomSheet } from '../BottomSheet';
 
 interface CountrySheetProps {
@@ -52,14 +53,15 @@ export function CountrySheet({
         <Text style={styles.title}>Select country</Text>
 
         <View style={styles.searchField}>
-          <Ionicons name="search" size={18} color={colors.textSecondary} />
+          <Ionicons name="search" size={18} color={authColors.textSecondary} />
           <TextInput
             value={query}
             onChangeText={setQuery}
             placeholder="Search country or code"
-            placeholderTextColor={colors.textTertiary}
+            placeholderTextColor={authColors.textSecondary}
             autoCorrect={false}
             autoCapitalize="none"
+            keyboardAppearance="light"
             accessibilityLabel="Search countries"
             style={styles.searchInput}
             returnKeyType="search"
@@ -92,7 +94,7 @@ export function CountrySheet({
                 <Text style={styles.name}>{item.name}</Text>
                 <Text style={styles.dial}>{item.dial}</Text>
                 {active ? (
-                  <Ionicons name="checkmark" size={18} color={colors.accent} />
+                  <Ionicons name="checkmark" size={18} color={authColors.accent} />
                 ) : (
                   <View style={styles.checkSpacer} />
                 )}
@@ -107,50 +109,52 @@ export function CountrySheet({
 
 const styles = StyleSheet.create({
   sheet: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.md,
-    gap: spacing.xs,
+    paddingHorizontal: authSpacing.lg,
+    paddingBottom: authSpacing.md,
+    gap: authSpacing.xs,
   },
   title: {
-    ...typography.title,
-    color: colors.accentDark,
-    marginBottom: spacing.xs,
+    ...authType.titleCompact,
+    fontSize: 22,
+    lineHeight: 28,
+    color: authColors.deepGreen,
+    marginBottom: authSpacing.xs,
   },
   searchField: {
-    height: layout.inputHeight - 4,
-    borderRadius: radius.input,
-    borderWidth: 1.5,
-    borderColor: colors.controlBorder,
-    backgroundColor: colors.surface,
+    height: authLayout.fieldHeight,
+    borderRadius: authLayout.fieldRadius,
+    borderWidth: 1,
+    borderColor: authColors.border,
+    backgroundColor: authColors.white,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    marginBottom: spacing.sm,
+    gap: authSpacing.xs,
+    paddingHorizontal: authSpacing.md,
+    marginBottom: authSpacing.sm,
   },
   searchInput: {
     flex: 1,
     height: '100%',
-    color: colors.textPrimary,
+    color: authColors.textPrimary,
     ...textInputTypography(typography.body),
     paddingVertical: 0,
   },
   empty: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    paddingVertical: spacing.md,
+    ...authType.caption,
+    color: authColors.textSecondary,
+    paddingVertical: authSpacing.md,
   },
   row: {
-    minHeight: layout.touchTarget,
+    minHeight: authLayout.hit,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radius.input,
+    gap: authSpacing.sm,
+    paddingVertical: authSpacing.xs,
+    paddingHorizontal: authSpacing.sm,
+    borderRadius: authLayout.fieldRadius,
   },
   rowActive: {
-    backgroundColor: colors.accentSoft,
+    backgroundColor: authColors.accentSoft,
   },
   rowPressed: {
     opacity: 0.88,
@@ -161,12 +165,12 @@ const styles = StyleSheet.create({
   },
   name: {
     flex: 1,
-    ...typography.body,
-    color: colors.accentDark,
+    ...authType.body,
+    color: authColors.deepGreen,
   },
   dial: {
-    ...typography.bodyMedium,
-    color: colors.textSecondary,
+    ...authType.label,
+    color: authColors.textSecondary,
   },
   checkSpacer: {
     width: 18,

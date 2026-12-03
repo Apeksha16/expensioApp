@@ -1,8 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radius, shadows, spacing, typography } from '../theme';
+
+export const TOAST_DURATION_MS = 3000;
 
 export interface ToastMessage {
   id: number;
@@ -10,8 +12,25 @@ export interface ToastMessage {
   message: string;
 }
 
-export function AppToast({ toast }: { toast: ToastMessage | null }) {
+interface AppToastProps {
+  toast: ToastMessage | null;
+  onDismiss?: (id: number) => void;
+  durationMs?: number;
+}
+
+export function AppToast({
+  toast,
+  onDismiss,
+  durationMs = TOAST_DURATION_MS,
+}: AppToastProps) {
   const insets = useSafeAreaInsets();
+
+  useEffect(() => {
+    if (!toast || !onDismiss) return undefined;
+    const timer = setTimeout(() => onDismiss(toast.id), durationMs);
+    return () => clearTimeout(timer);
+  }, [toast, onDismiss, durationMs]);
+
   if (!toast) return null;
   const isError = toast.kind === 'error';
 

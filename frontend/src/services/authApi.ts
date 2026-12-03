@@ -333,29 +333,10 @@ export async function submitPasswordReset(payload: {
 }
 
 export async function completeOnboarding(input: CompleteOnboardingInput): Promise<AuthResponse> {
-  const currency = input.currency || 'INR';
+  // Profile / employment / financial were already saved on earlier setup steps.
+  // Review cannot edit values in place — only finalize here.
   const normalizedEmail = input.email?.trim().toLowerCase() || undefined;
   const normalizedPhone = input.phone?.trim() || undefined;
-  const normalizedCountryCode = input.countryCode?.trim() || undefined;
-  await Promise.all([
-    onboardingApi.updateProfile({
-      firstName: input.firstName,
-      lastName: input.lastName,
-      email: normalizedEmail,
-      phone: normalizedPhone,
-      countryCode: normalizedCountryCode,
-    }),
-    onboardingApi.updateEmployment({
-      employmentType: input.employmentType.toUpperCase(),
-      monthlyIncomeMinor: Number(input.incomeAmountMinor) || 0,
-      currency,
-    }),
-    onboardingApi.updateFinancialProfile({
-      cashBalanceMinor: Number(input.cashBalanceMinor) || 0,
-      savingsBalanceMinor: Number(input.savingsAmountMinor || '0') || 0,
-      currency,
-    }),
-  ]);
 
   const res = await onboardingApi.completeOnboarding();
   const email = normalizedEmail ?? '';

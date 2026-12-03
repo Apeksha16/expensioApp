@@ -1,203 +1,171 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useEffect, useRef, useState } from 'react';
-import {
-  AccessibilityInfo,
-  Animated,
-  Easing,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { colors, layout, motion, radius, spacing, typography } from '../../theme';
+import React from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  Extrapolation,
+  interpolate,
+  type SharedValue,
+  useAnimatedStyle,
+} from 'react-native-reanimated';
+import { authColors, authLayout, authSpacing, authType } from '../../auth/tokens';
 
 interface AuthHeroProps {
-  icon?: keyof typeof Ionicons.glyphMap;
   titleLine1: string;
   titleAccent?: string;
   subtitle?: string;
-  /** Extra content under the subtitle (e.g. masked phone chip). */
+  /** Large centered Lottie (collapses with keyboard when collapseMode="extra"). */
   extra?: React.ReactNode;
-  /** When true, collapses icon + two-line title into a compact one-line title. */
-  compact?: boolean;
+  /**
+   * full — collapse title + extra (legacy).
+   * extra — keep title/subtitle; only collapse decorative extra.
+   */
+  collapseMode?: 'full' | 'extra';
+  /** Shared collapse progress 0 (expanded) → 1 (collapsed). */
+  collapseProgress: SharedValue<number>;
 }
 
 /**
- * Auth hero: icon tile + highlighted headline. Collapses when the keyboard opens
- * so the form and sticky CTA keep usable space on small devices.
+ * Auth hero: headline + large centered Lottie in `extra`.
+ * Mobile and all form auth screens use collapseMode="extra" so the title
+ * stays when the native keypad opens.
  */
 export function AuthHero({
-  icon,
   titleLine1,
   titleAccent,
   subtitle,
   extra,
-  compact = false,
+  collapseMode = 'full',
+  collapseProgress,
 }: AuthHeroProps) {
-  const [reduceMotion, setReduceMotion] = useState(false);
-  const progress = useRef(new Animated.Value(compact ? 1 : 0)).current;
+  const collapseExtraOnly = collapseMode === 'extra';
+  /** Room for composed heroes (e.g. mobile phone + SVG accents). */
+  const lottieCollapseMax = authLayout.heroLottie + authSpacing.xxxl + 40;
 
-  useEffect(() => {
-    let mounted = true;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => {
-        if (mounted) setReduceMotion(Boolean(enabled));
-      })
-      .catch(() => {});
-    return () => {
-      mounted = false;
-    };
-  }, []);
+  const expandedHeight =
+    72
+    + (subtitle ? authSpacing.xs + 20 : 0)
+    + (extra ? authSpacing.xs + 32 : 0);
 
-  useEffect(() => {
-    if (reduceMotion) {
-      progress.setValue(compact ? 1 : 0);
-      return;
+  const wrapStyle = useAnimatedStyle(() => {
+    if (collapseExtraOnly) {
+      return {
+        opacity: 1,
+        overflow: 'visible' as const,
+        flex: 1,
+      };
     }
-    Animated.timing(progress, {
-      toValue: compact ? 1 : 0,
-      duration: motion.base,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    }).start();
-  }, [compact, progress, reduceMotion]);
-
-  const iconHeight = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [layout.iconTileSize + spacing.sm, 0],
-  });
-  const iconOpacity = progress.interpolate({
-    inputRange: [0, 0.55, 1],
-    outputRange: [1, 0, 0],
-  });
-  const expandedOpacity = progress.interpolate({
-    inputRange: [0, 0.45, 1],
-    outputRange: [1, 0, 0],
-  });
-  const compactOpacity = progress.interpolate({
-    inputRange: [0, 0.55, 1],
-    outputRange: [0, 0, 1],
-  });
-  const expandedMaxHeight = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [120, 0],
-  });
-  const compactMaxHeight = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 40],
-  });
-  const subtitleMaxHeight = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [56, 0],
+    const height = interpolate(
+      collapseProgress.value,
+      [0, 1],
+      [expandedHeight, 0],
+      Extrapolation.CLAMP,
+    );
+    const opacity = interpolate(collapseProgress.value, [0, 0.55, 1], [1, 0.15, 0], Extrapolation.CLAMP);
+    const marginBottom = interpolate(collapseProgress.value, [0, 1], [authSpacing.xs, 0], Extrapolation.CLAMP);
+    return {
+      height,
+      opacity,
+      marginBottom,
+      overflow: 'hidden' as const,
+    };
   });
 
-  const compactTitle = titleAccent ? `${titleLine1} ${titleAccent}` : titleLine1;
+  const extraStyle = useAnimatedStyle(() => {
+    if (!collapseExtraOnly) {
+      return { opacity: 1 };
+    }
+    const open = collapseProgress.value;
+    return {
+      flex: interpolate(open, [0, 1], [1, 0.0001], Extrapolation.CLAMP),
+      maxHeight: interpolate(open, [0, 1], [lottieCollapseMax, 0], Extrapolation.CLAMP),
+      opacity: interpolate(open, [0, 0.45, 1], [1, 0.2, 0], Extrapolation.CLAMP),
+      marginTop: interpolate(open, [0, 1], [authSpacing.sm, 0], Extrapolation.CLAMP),
+      marginBottom: interpolate(open, [0, 1], [authSpacing.sm, 0], Extrapolation.CLAMP),
+      overflow: 'hidden' as const,
+    };
+  });
+
+  const a11yTitle = titleAccent ? `${titleLine1} ${titleAccent}` : titleLine1;
+  const a11yLabel = subtitle ? `${a11yTitle}. ${subtitle}` : a11yTitle;
 
   return (
-    <View style={styles.wrap}>
-      {icon ? (
-        <Animated.View style={[styles.iconSlot, { height: iconHeight, opacity: iconOpacity }]}>
-          <View style={styles.iconTile} accessibilityElementsHidden={compact}>
-            <Ionicons name={icon} size={layout.iconSize} color={colors.surprise} />
-          </View>
-        </Animated.View>
-      ) : null}
-
-      <Animated.View
-        style={[styles.expandedTitle, { maxHeight: expandedMaxHeight, opacity: expandedOpacity }]}
-        accessibilityElementsHidden={compact}
-        importantForAccessibility={compact ? 'no-hide-descendants' : 'yes'}
+    <Animated.View style={[styles.root, collapseExtraOnly && styles.rootGrow, wrapStyle]}>
+      <View
+        style={styles.copy}
+        accessible
+        accessibilityRole="header"
+        accessibilityLabel={a11yLabel}
       >
-        <Text maxFontSizeMultiplier={1.35} style={styles.title}>
+        <Text
+          maxFontSizeMultiplier={1.35}
+          style={styles.title}
+          numberOfLines={2}
+          accessibilityElementsHidden
+        >
           {titleLine1}
           {titleAccent ? (
             <>
               {'\n'}
-              <Text maxFontSizeMultiplier={1.35} style={styles.titleAccent}>{titleAccent}</Text>
+              <Text maxFontSizeMultiplier={1.35} style={styles.titleAccent}>
+                {titleAccent}
+              </Text>
             </>
           ) : null}
         </Text>
-      </Animated.View>
-
-      <Animated.View
-        style={[styles.compactTitleWrap, { maxHeight: compactMaxHeight, opacity: compactOpacity }]}
-        accessibilityElementsHidden={!compact}
-        importantForAccessibility={compact ? 'yes' : 'no-hide-descendants'}
-      >
-        <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.compactTitle}>
-          {titleLine1}
-          {titleAccent ? (
-            <Text style={styles.titleAccent}>{` ${titleAccent}`}</Text>
-          ) : null}
-        </Text>
-      </Animated.View>
-
-      {subtitle ? (
-        <Animated.View style={{ maxHeight: subtitleMaxHeight, opacity: expandedOpacity }}>
-          <Text maxFontSizeMultiplier={1.4} style={styles.subtitle} numberOfLines={2}>
+        {subtitle ? (
+          <Text
+            maxFontSizeMultiplier={1.4}
+            style={styles.subtitle}
+            numberOfLines={2}
+            accessibilityElementsHidden
+          >
             {subtitle}
           </Text>
+        ) : null}
+      </View>
+
+      {extra ? (
+        <Animated.View style={[styles.extra, collapseExtraOnly && styles.extraGrow, extraStyle]}>
+          {extra}
         </Animated.View>
       ) : null}
-
-      {extra ? <View style={styles.extra}>{extra}</View> : null}
-
-      {/* Screen-reader always gets the full title regardless of compact state */}
-      <Text style={styles.srOnly} accessibilityLabel={compactTitle}>
-        {compactTitle}
-      </Text>
-    </View>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: {
-    gap: spacing.xs,
-    paddingHorizontal: spacing.xxs,
+  root: {
+    width: '100%',
   },
-  iconSlot: {
-    overflow: 'hidden',
-    justifyContent: 'flex-start',
+  rootGrow: {
+    flex: 1,
   },
-  iconTile: {
-    width: layout.iconTileSize,
-    height: layout.iconTileSize,
-    borderRadius: radius.input,
-    borderWidth: 1,
-    borderColor: colors.heroBorder,
-    backgroundColor: colors.heroIconBg,
-    alignItems: 'center',
+  copy: {
+    width: '100%',
+    minWidth: 0,
+    gap: 4,
     justifyContent: 'center',
-  },
-  expandedTitle: {
-    overflow: 'hidden',
+    minHeight: 72,
   },
   title: {
-    ...typography.display,
-    color: colors.heroText,
+    ...authType.display,
+    fontSize: 32,
+    lineHeight: 36,
+    color: authColors.heroText,
   },
   titleAccent: {
-    color: colors.surprise,
-  },
-  compactTitleWrap: {
-    overflow: 'hidden',
-    justifyContent: 'center',
-  },
-  compactTitle: {
-    ...typography.title,
-    color: colors.heroText,
+    color: authColors.lime,
   },
   subtitle: {
-    ...typography.bodyMedium,
-    color: colors.heroTextMuted,
-    maxWidth: 340,
+    ...authType.subtitle,
+    fontSize: 15,
+    lineHeight: 22,
+    color: authColors.heroTextMuted,
   },
   extra: {
-    marginTop: spacing.xxs,
+    width: '100%',
   },
-  srOnly: {
-    position: 'absolute',
-    width: 1,
-    height: 1,
-    opacity: 0,
+  extraGrow: {
+    flex: 1,
+    justifyContent: 'center',
   },
 });

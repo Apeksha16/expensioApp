@@ -18,73 +18,16 @@ import { MAX_FRIEND_RELATIONSHIPS, MAX_GUESTS_PER_OWNER } from '../../types/frie
 import { partitionFriendships, normalizeHandle } from '../friendsStore';
 import { FriendsApiError } from './friendsErrors';
 
-const MOCK_DIRECTORY_USERS: FriendPerson[] = [
-  { id: 'user-cand-1', displayName: 'Rahul Mehta', username: 'rahul_m', avatarId: 'oliver', isGuest: false },
-  { id: 'user-cand-2', displayName: 'Kavita Rao', username: 'kavita_r', avatarId: 'chloe', isGuest: false },
-  { id: 'user-cand-3', displayName: 'Dev Patel', username: 'dev_p', avatarId: 'sam', isGuest: false },
-  { id: 'user-cand-4', displayName: 'Tanvi Nair', username: 'tanvi_n', avatarId: 'kai', isGuest: false },
-  { id: 'user-cand-5', displayName: 'Aditya Roy', username: 'aditya_roy', avatarId: 'leo', isGuest: false },
-  // Intentionally includes an ineligible capped account to verify backend-driven exclusion
-  { id: 'user-cand-capped', displayName: 'Rhea Kapoor', username: 'rhea_capped', avatarId: 'maya', isGuest: false },
-];
+/** Empty by default — no fake directory people or seeded relationships. */
+const MOCK_DIRECTORY_USERS: FriendPerson[] = [];
 
-const INITIAL_SEED_FRIENDSHIPS: Friendship[] = [
-  {
-    friendshipId: 'fr-initial-1',
-    status: 'ACCEPTED',
-    direction: 'NONE',
-    person: {
-      id: 'friend-p-1',
-      displayName: 'Priya Sharma',
-      username: 'priya_sharma',
-      avatarId: 'maya',
-      isGuest: false,
-    },
-    createdAt: new Date(Date.now() - 86400000 * 5).toISOString(),
-    acceptedAt: new Date(Date.now() - 86400000 * 4).toISOString(),
-  },
-  {
-    friendshipId: 'fr-initial-2',
-    status: 'ACCEPTED',
-    direction: 'NONE',
-    person: {
-      id: 'friend-p-2',
-      displayName: 'Roommate Rohan',
-      username: 'rohan_guest',
-      avatarId: 'leo',
-      isGuest: true,
-      ownerUserId: 'me',
-    },
-    createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-    acceptedAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-  },
-  {
-    friendshipId: 'fr-initial-3',
-    status: 'PENDING',
-    direction: 'INCOMING',
-    person: {
-      id: 'friend-p-3',
-      displayName: 'Ananya Verma',
-      username: 'ananya_v',
-      avatarId: 'zara',
-      isGuest: false,
-    },
-    createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-  },
-  {
-    friendshipId: 'fr-initial-4',
-    status: 'PENDING',
-    direction: 'OUTGOING',
-    person: {
-      id: 'friend-p-4',
-      displayName: 'Vikram Singh',
-      username: 'vikram_s',
-      avatarId: 'finn',
-      isGuest: false,
-    },
-    createdAt: new Date(Date.now() - 86400000 * 1).toISOString(),
-  },
-];
+/** Legacy seed IDs from older mock data; stripped on read so devices don't keep demo rows. */
+const LEGACY_SEED_FRIENDSHIP_IDS = new Set([
+  'fr-initial-1',
+  'fr-initial-2',
+  'fr-initial-3',
+  'fr-initial-4',
+]);
 
 // Optional test/dev debt check hook injected by AppContext/tests
 let debtInspector: ((personId: string) => PreflightRemovalResult) | null = null;
@@ -101,15 +44,25 @@ function getStorageKey(ownerId?: string | null): string {
     : STORAGE_KEYS.friendships;
 }
 
+function stripLegacySeedFriendships(items: Friendship[]): Friendship[] {
+  return items.filter((item) => !LEGACY_SEED_FRIENDSHIP_IDS.has(item.friendshipId));
+}
+
 async function readMockFriendships(ownerId?: string | null): Promise<Friendship[]> {
   try {
     const key = getStorageKey(ownerId);
     const data = await readJson<Friendship[]>(key);
-    if (Array.isArray(data)) return data;
-    await writeJson(key, INITIAL_SEED_FRIENDSHIPS);
-    return INITIAL_SEED_FRIENDSHIPS;
+    if (Array.isArray(data)) {
+      const cleaned = stripLegacySeedFriendships(data);
+      if (cleaned.length !== data.length) {
+        await writeJson(key, cleaned);
+      }
+      return cleaned;
+    }
+    await writeJson(key, []);
+    return [];
   } catch {
-    return INITIAL_SEED_FRIENDSHIPS;
+    return [];
   }
 }
 
@@ -152,12 +105,12 @@ export const friendsMockAdapter = {
 
     return MOCK_DIRECTORY_USERS
       .filter((user) => {
-        if (user.id === currentUserId || user.id === 'user-cand-capped') return false;
+        if (user.id === currentUserId) return false;
         if (user.isGuest) return false;
         if (existingIds.has(user.id)) return false;
-        if (existingHandles.has(user.username.toLowerCase())) return false;
+        if (existingHandles.has(normalizeHandle(user.username).toLowerCase())) return false;
         return (
-          user.username.toLowerCase().includes(trimmed)
+          normalizeHandle(user.username).toLowerCase().includes(trimmed)
           || user.displayName.toLowerCase().includes(trimmed)
         );
       })

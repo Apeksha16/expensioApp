@@ -1,24 +1,59 @@
-import React, { useEffect, useRef, useState } from 'react';
-import {
-  AccessibilityInfo,
-  Animated,
+import React, { useEffect, useState } from 'react';
+import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
+import Animated, {
   Easing,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { colors, fontFamilies, motion, radius, spacing, typography } from '../../theme';
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { authColors, authMotion, authSpacing, authType } from '../../auth/tokens';
 
 interface AuthProgressProps {
   step: number;
   totalSteps: number;
   tone?: 'dark' | 'light';
-  /** When true, shows the "Step n of N" caption under the bar. */
+  /** When false, only the segmented bar is shown (a11y label remains). */
   showLabel?: boolean;
 }
 
+function Segment({
+  filled,
+  reduceMotion,
+  isDark,
+}: {
+  filled: boolean;
+  reduceMotion: boolean;
+  isDark: boolean;
+}) {
+  const progress = useSharedValue(filled ? 1 : 0);
+
+  useEffect(() => {
+    if (reduceMotion) {
+      progress.value = filled ? 1 : 0;
+      return;
+    }
+    progress.value = withTiming(filled ? 1 : 0, {
+      duration: authMotion.collapse,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [filled, progress, reduceMotion]);
+
+  const fillStyle = useAnimatedStyle(() => ({
+    width: `${progress.value * 100}%`,
+  }));
+
+  return (
+    <View style={[styles.track, isDark ? styles.trackDark : styles.trackLight]}>
+      <Animated.View
+        style={[styles.fill, isDark ? styles.fillDark : styles.fillLight, fillStyle]}
+      />
+    </View>
+  );
+}
+
 /**
- * Segmented auth progress with an animated fill and accessible "Step n of N" label.
+ * Segmented auth progress bar + accessible "Step n of N".
+ * AuthScaffold only mounts this when totalSteps >= 2.
  */
 export function AuthProgress({
   step,
@@ -30,14 +65,6 @@ export function AuthProgress({
   const safeStep = Math.min(Math.max(1, step), safeTotal);
   const isDark = tone === 'dark';
   const [reduceMotion, setReduceMotion] = useState(false);
-  const fillsRef = useRef<Animated.Value[]>([]);
-  if (fillsRef.current.length !== safeTotal) {
-    fillsRef.current = Array.from(
-      { length: safeTotal },
-      (_, i) => fillsRef.current[i] ?? new Animated.Value(i + 1 <= safeStep ? 1 : 0),
-    );
-  }
-  const fills = fillsRef.current;
 
   useEffect(() => {
     let mounted = true;
@@ -55,22 +82,6 @@ export function AuthProgress({
     };
   }, []);
 
-  useEffect(() => {
-    fills.forEach((anim, index) => {
-      const target = index + 1 <= safeStep ? 1 : 0;
-      if (reduceMotion) {
-        anim.setValue(target);
-        return;
-      }
-      Animated.timing(anim, {
-        toValue: target,
-        duration: motion.base,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
-      }).start();
-    });
-  }, [fills, reduceMotion, safeStep]);
-
   return (
     <View
       accessible
@@ -80,31 +91,14 @@ export function AuthProgress({
       style={styles.wrap}
     >
       <View style={styles.barRow}>
-        {Array.from({ length: safeTotal }, (_, index) => {
-          const fill = fills[index] ?? new Animated.Value(0);
-          return (
-            <View
-              key={index}
-              style={[
-                styles.track,
-                isDark ? styles.trackDark : styles.trackLight,
-              ]}
-            >
-              <Animated.View
-                style={[
-                  styles.fill,
-                  isDark ? styles.fillDark : styles.fillLight,
-                  {
-                    width: fill.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: ['0%', '100%'],
-                    }),
-                  },
-                ]}
-              />
-            </View>
-          );
-        })}
+        {Array.from({ length: safeTotal }, (_, index) => (
+          <Segment
+            key={index}
+            filled={index + 1 <= safeStep}
+            reduceMotion={reduceMotion}
+            isDark={isDark}
+          />
+        ))}
       </View>
       {showLabel ? (
         <Text
@@ -121,45 +115,45 @@ export function AuthProgress({
 const styles = StyleSheet.create({
   wrap: {
     alignItems: 'center',
-    gap: spacing.xxs,
+    gap: authSpacing.xxs,
     minWidth: 96,
   },
   barRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
+    gap: authSpacing.xs,
   },
   track: {
     width: 28,
     height: 4,
-    borderRadius: radius.full,
+    borderRadius: 999,
     overflow: 'hidden',
   },
   trackDark: {
-    backgroundColor: colors.heroTrackIdle,
+    backgroundColor: authColors.heroTrackIdle,
   },
   trackLight: {
-    backgroundColor: colors.border,
+    backgroundColor: authColors.border,
   },
   fill: {
     height: '100%',
-    borderRadius: radius.full,
+    borderRadius: 999,
   },
   fillDark: {
-    backgroundColor: colors.surprise,
+    backgroundColor: authColors.lime,
   },
   fillLight: {
-    backgroundColor: colors.accent,
+    backgroundColor: authColors.accent,
   },
   label: {
-    ...typography.label,
+    ...authType.caption,
     letterSpacing: 0.4,
-    fontFamily: fontFamilies.semibold,
+    fontFamily: authType.label.fontFamily,
   },
   labelDark: {
-    color: colors.heroTextSubtle,
+    color: authColors.heroTextSubtle,
   },
   labelLight: {
-    color: colors.textSecondary,
+    color: authColors.textSecondary,
   },
 });

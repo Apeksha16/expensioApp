@@ -162,15 +162,15 @@ class BudgetsCarryForwardAndHardeningTest {
                                 }
                                 """))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.sourceMonth").value(11))
-                .andExpect(jsonPath("$.sourceYear").value(2026))
-                .andExpect(jsonPath("$.targetMonth").value(12))
-                .andExpect(jsonPath("$.targetYear").value(2026))
-                .andExpect(jsonPath("$.createdCount").value(1))
-                .andExpect(jsonPath("$.skippedDuplicateCount").value(0))
-                .andExpect(jsonPath("$.skippedInsufficientFundsCount").value(0))
-                .andExpect(jsonPath("$.results[0].originalBudgetId").value(food.getId().toString()))
-                .andExpect(jsonPath("$.results[0].status").value("CREATED"));
+                .andExpect(jsonPath("$.data.sourceMonth").value(11))
+                .andExpect(jsonPath("$.data.sourceYear").value(2026))
+                .andExpect(jsonPath("$.data.targetMonth").value(12))
+                .andExpect(jsonPath("$.data.targetYear").value(2026))
+                .andExpect(jsonPath("$.data.createdCount").value(1))
+                .andExpect(jsonPath("$.data.skippedDuplicateCount").value(0))
+                .andExpect(jsonPath("$.data.skippedInsufficientFundsCount").value(0))
+                .andExpect(jsonPath("$.data.results[0].originalBudgetId").value(food.getId().toString()))
+                .andExpect(jsonPath("$.data.results[0].status").value("CREATED"));
 
         List<Budget> decBudgets = budgets.values().stream()
                 .filter(b -> b.getYear() == 2026 && b.getMonth() == 12)
@@ -199,8 +199,8 @@ class BudgetsCarryForwardAndHardeningTest {
                                 }
                                 """))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.createdCount").value(1))
-                .andExpect(jsonPath("$.skippedDuplicateCount").value(1));
+                .andExpect(jsonPath("$.data.createdCount").value(1))
+                .andExpect(jsonPath("$.data.skippedDuplicateCount").value(1));
 
         // Repeat carry-forward for the same source month -> food is now skipped as duplicate too
         mockMvc.perform(post("/api/v1/budgets/carry-forward")
@@ -212,8 +212,8 @@ class BudgetsCarryForwardAndHardeningTest {
                                 }
                                 """))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.createdCount").value(0))
-                .andExpect(jsonPath("$.skippedDuplicateCount").value(2));
+                .andExpect(jsonPath("$.data.createdCount").value(0))
+                .andExpect(jsonPath("$.data.skippedDuplicateCount").value(2));
 
         long decFoodCount = budgets.values().stream()
                 .filter(b -> b.getYear() == 2026 && b.getMonth() == 12 && "food".equals(b.getCategoryId()))
@@ -240,10 +240,10 @@ class BudgetsCarryForwardAndHardeningTest {
                                 }
                                 """))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.createdCount").value(0))
-                .andExpect(jsonPath("$.skippedInsufficientFundsCount").value(1))
-                .andExpect(jsonPath("$.results[0].originalBudgetId").value(novFood.getId().toString()))
-                .andExpect(jsonPath("$.results[0].status").value("SKIPPED_INSUFFICIENT_FUNDS"));
+                .andExpect(jsonPath("$.data.createdCount").value(0))
+                .andExpect(jsonPath("$.data.skippedInsufficientFundsCount").value(1))
+                .andExpect(jsonPath("$.data.results[0].originalBudgetId").value(novFood.getId().toString()))
+                .andExpect(jsonPath("$.data.results[0].status").value("SKIPPED_INSUFFICIENT_FUNDS"));
 
         assertThat(budgets.get(novFood.getId())).isNotNull();
         long decFoodCount = budgets.values().stream()

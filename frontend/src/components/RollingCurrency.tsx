@@ -1,6 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   Animated,
   Easing,
   StyleSheet,
@@ -8,18 +9,23 @@ import {
   View,
   type StyleProp,
   type TextStyle,
+  type ViewStyle,
 } from 'react-native';
 import { colors } from '../theme';
 
 interface RollingCurrencyProps {
-  /** Final amount in rupees when rolling ends. Random if omitted. */
+  /** Final amount in rupees when the reel stops. A sample amount is used when omitted. */
   finalAmount?: number;
   prefix?: string;
   durationMs?: number;
+  /** Color, family, and size only. The reel measures itself from this style. */
   style?: StyleProp<TextStyle>;
-  /** Match the card fill so edge fades blend (login hero card is lime). */
+  /** Card fill behind the number, so the edge fade matches. */
   fadeColor?: string;
 }
+
+/** Shared reel length used by the login balance and the Budgets summary. */
+export const AMOUNT_REEL_DURATION_MS = 2600;
 
 const REEL_LOOPS = 8;
 const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
@@ -35,35 +41,116 @@ function pickRandomAmount(): number {
 function buildReel(): number[] {
   const reel: number[] = [];
   for (let loop = 0; loop < REEL_LOOPS; loop += 1) {
-    for (const d of DIGITS) reel.push(d);
+    for (const digit of DIGITS) reel.push(digit);
   }
   return reel;
 }
 
 const REEL = buildReel();
 
+type Box = { width: number; height: number };
+
+function splitStyle(style?: StyleProp<TextStyle>): { box: ViewStyle; text: TextStyle } {
+  const flat = StyleSheet.flatten(style) ?? {};
+  const {
+    margin,
+    marginTop,
+    marginBottom,
+    marginLeft,
+    marginRight,
+    marginHorizontal,
+    marginVertical,
+    alignSelf,
+    flex,
+    flexGrow,
+    flexShrink,
+    lineHeight: _lineHeight,
+    height: _height,
+    width: _width,
+    ...text
+  } = flat;
+  return {
+    box: {
+      margin,
+      marginTop,
+      marginBottom,
+      marginLeft,
+      marginRight,
+      marginHorizontal,
+      marginVertical,
+      alignSelf,
+      flex,
+      flexGrow,
+      flexShrink,
+    },
+    text,
+  };
+}
+
+function glyphStyle(text: TextStyle, fontSize: number): TextStyle {
+  return {
+    fontFamily: text.fontFamily,
+    fontSize,
+    color: text.color,
+    letterSpacing: text.letterSpacing,
+    includeFontPadding: false,
+  };
+}
+
+function fadeWithAlpha(color: string): [string, string] {
+  if (color.startsWith('#') && (color.length === 7 || color.length === 4)) {
+    const hex = color.length === 4
+      ? `#${color[1]}${color[1]}${color[2]}${color[2]}${color[3]}${color[3]}`
+      : color;
+    return [hex, `${hex}00`];
+  }
+  return [color, 'transparent'];
+}
+
+function sameBox(prev: Box | null, next: Box) {
+  return prev?.width === next.width && prev?.height === next.height;
+}
+
+function Measure({
+  sample,
+  style,
+  onSize,
+}: {
+  sample: string;
+  style: TextStyle;
+  onSize: (box: Box) => void;
+}) {
+  return (
+    <Text
+      style={[style, styles.measure]}
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        if (width > 0 && height > 0) onSize({ width: Math.ceil(width), height: Math.ceil(height) });
+      }}
+    >
+      {sample}
+    </Text>
+  );
+}
+
 function RollingDigitColumn({
   digit,
-  height,
-  width,
+  slot,
   durationMs,
   delayMs,
-  style,
+  textStyle,
   fadeColor,
 }: {
   digit: string;
-  height: number;
-  width: number;
+  slot: Box;
   durationMs: number;
   delayMs: number;
-  style?: StyleProp<TextStyle>;
+  textStyle: TextStyle;
   fadeColor: string;
 }) {
   const target = Number(digit);
-  const startLoop = 1;
-  const endLoop = REEL_LOOPS - 1;
-  const startOffset = -((startLoop * 10) + ((target + 3) % 10)) * height;
-  const endOffset = -((endLoop * 10) + target) * height;
+  const startOffset = -((1 * 10) + ((target + 3) % 10)) * slot.height;
+  const endOffset = -(((REEL_LOOPS - 1) * 10) + target) * slot.height;
   const translateY = useRef(new Animated.Value(startOffset)).current;
 
   useEffect(() => {
@@ -73,7 +160,6 @@ function RollingDigitColumn({
       Animated.timing(translateY, {
         toValue: endOffset,
         duration: durationMs,
-        // Smooth continuous reel that decelerates into the final digit.
         easing: Easing.bezier(0.12, 0.7, 0.16, 1),
         useNativeDriver: true,
       }),
@@ -82,46 +168,72 @@ function RollingDigitColumn({
     return () => animation.stop();
   }, [delayMs, durationMs, endOffset, startOffset, translateY]);
 
-  const fadeEdge = Math.max(6, Math.round(height * 0.28));
+  const fadeEdge = slot.height >= 32 ? Math.round(slot.height * 0.16) : 0;
+  const [solid, clear] = fadeWithAlpha(fadeColor);
 
   return (
-    <View style={[styles.digitClip, { height, width }]}>
+    <View style={[styles.digitClip, { height: slot.height, width: slot.width }]}>
       <Animated.View style={{ transform: [{ translateY }] }}>
         {REEL.map((n, index) => (
           <Text
             key={`${n}-${index}`}
             numberOfLines={1}
             maxFontSizeMultiplier={1.05}
-            style={[styles.digit, { height, lineHeight: height, width }, style]}
+            style={[textStyle, styles.digit, { height: slot.height, lineHeight: slot.height, width: slot.width }]}
           >
             {n}
           </Text>
         ))}
       </Animated.View>
-
-      {/* Soft masks so the reel feels infinite instead of hard-clipped. */}
-      <LinearGradient
-        pointerEvents="none"
-        colors={[fadeColor, `${fadeColor}00`]}
-        style={[styles.fade, styles.fadeTop, { height: fadeEdge }]}
-      />
-      <LinearGradient
-        pointerEvents="none"
-        colors={[`${fadeColor}00`, fadeColor]}
-        style={[styles.fade, styles.fadeBottom, { height: fadeEdge }]}
-      />
+      {fadeEdge > 0 ? (
+        <>
+          <LinearGradient
+            pointerEvents="none"
+            colors={[solid, clear]}
+            style={[styles.fade, styles.fadeTop, { height: fadeEdge }]}
+          />
+          <LinearGradient
+            pointerEvents="none"
+            colors={[clear, solid]}
+            style={[styles.fade, styles.fadeBottom, { height: fadeEdge }]}
+          />
+        </>
+      ) : null}
     </View>
   );
 }
 
+function StaticAmount({
+  prefix,
+  formatted,
+  textStyle,
+  slotHeight,
+}: {
+  prefix: string;
+  formatted: string;
+  textStyle: TextStyle;
+  slotHeight: number;
+}) {
+  return (
+    <Text
+      style={[textStyle, { lineHeight: slotHeight }]}
+      maxFontSizeMultiplier={1.05}
+      numberOfLines={1}
+    >
+      {prefix}{formatted}
+    </Text>
+  );
+}
+
 /**
- * Demo balance with an infinite odometer-style reel on mount.
- * Digits scroll continuously for a few seconds, then ease onto a random amount.
+ * Odometer amount. Pass any text style — size, family, and color — and the
+ * reel measures that face so the same component fits a hero balance or a
+ * compact summary.
  */
 export function RollingCurrency({
   finalAmount,
   prefix = '₹',
-  durationMs = 2800,
+  durationMs = AMOUNT_REEL_DURATION_MS,
   style,
   fadeColor = colors.surprise,
 }: RollingCurrencyProps) {
@@ -130,16 +242,33 @@ export function RollingCurrency({
     [finalAmount],
   );
   const formatted = formatAmount(target);
+  const { box, text } = splitStyle(style);
+  const fontSize = typeof text.fontSize === 'number' ? text.fontSize : 16;
+  const face = glyphStyle(text, fontSize);
 
-  const flat = StyleSheet.flatten(style) || {};
-  const digitHeight = typeof flat.lineHeight === 'number'
-    ? flat.lineHeight
-    : typeof flat.fontSize === 'number'
-      ? Math.round(Number(flat.fontSize) * 1.15)
-      : 36;
-  const digitWidth = Math.ceil(digitHeight * 0.58);
+  const [digitBox, setDigitBox] = useState<Box | null>(null);
+  const [prefixBox, setPrefixBox] = useState<Box | null>(null);
+  const [commaBox, setCommaBox] = useState<Box | null>(null);
+  const [reduceMotion, setReduceMotion] = useState(false);
 
-  // Left digits finish earlier; ones column keeps spinning longest.
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReduceMotion(Boolean(enabled));
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const ready = Boolean(digitBox && prefixBox && commaBox);
+  const slotHeight = Math.max(digitBox?.height ?? 0, prefixBox?.height ?? 0, commaBox?.height ?? 0);
+  const digitSlot: Box | null = digitBox && slotHeight
+    ? { width: digitBox.width + 1, height: slotHeight }
+    : null;
+
   const digitIndexes = formatted
     .split('')
     .map((ch, index) => (ch >= '0' && ch <= '9' ? index : -1))
@@ -147,32 +276,41 @@ export function RollingCurrency({
   const digitCount = digitIndexes.length;
 
   return (
-    <View style={styles.row} accessibilityLabel={`${prefix}${formatted}`}>
-      <Text style={[styles.static, style]} maxFontSizeMultiplier={1.05}>{prefix}</Text>
-      {formatted.split('').map((ch, index) => {
-        if (ch < '0' || ch > '9') {
-          return (
-            <Text key={`s-${index}`} style={[styles.static, style]} maxFontSizeMultiplier={1.05}>
-              {ch}
-            </Text>
-          );
-        }
-        const order = digitIndexes.indexOf(index);
-        const delayMs = order * 45;
-        const spinMs = durationMs + (digitCount - 1 - order) * 220;
-        return (
-          <RollingDigitColumn
-            key={`d-${index}-${ch}`}
-            digit={ch}
-            height={digitHeight}
-            width={digitWidth}
-            durationMs={spinMs}
-            delayMs={delayMs}
-            style={style}
-            fadeColor={fadeColor}
-          />
-        );
-      })}
+    <View style={[styles.row, box]} accessibilityLabel={`${prefix}${formatted}`}>
+      <Measure sample="8" style={face} onSize={(box) => setDigitBox((prev) => (sameBox(prev, box) ? prev : box))} />
+      <Measure sample={prefix || '₹'} style={face} onSize={(box) => setPrefixBox((prev) => (sameBox(prev, box) ? prev : box))} />
+      <Measure sample="," style={face} onSize={(box) => setCommaBox((prev) => (sameBox(prev, box) ? prev : box))} />
+      {reduceMotion && slotHeight > 0 ? (
+        <StaticAmount prefix={prefix} formatted={formatted} textStyle={face} slotHeight={slotHeight} />
+      ) : null}
+      {!reduceMotion && ready && digitSlot && prefixBox && commaBox ? (
+        <>
+          <View style={{ height: slotHeight, justifyContent: 'center' }}>
+            <Text style={face} maxFontSizeMultiplier={1.05}>{prefix}</Text>
+          </View>
+          {formatted.split('').map((ch, index) => {
+            if (ch < '0' || ch > '9') {
+              return (
+                <View key={`s-${index}`} style={{ height: slotHeight, width: commaBox.width, justifyContent: 'center', alignItems: 'center' }}>
+                  <Text style={face} maxFontSizeMultiplier={1.05}>{ch}</Text>
+                </View>
+              );
+            }
+            const order = digitIndexes.indexOf(index);
+            return (
+              <RollingDigitColumn
+                key={`d-${index}-${ch}`}
+                digit={ch}
+                slot={digitSlot}
+                durationMs={durationMs + (digitCount - 1 - order) * 220}
+                delayMs={order * 45}
+                textStyle={face}
+                fadeColor={fadeColor}
+              />
+            );
+          })}
+        </>
+      ) : null}
     </View>
   );
 }
@@ -181,23 +319,22 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
+    alignSelf: 'flex-start',
   },
-  static: {
-    color: colors.accentDark,
+  measure: {
+    position: 'absolute',
+    opacity: 0,
   },
   digitClip: {
     overflow: 'hidden',
-    position: 'relative',
   },
   digit: {
     textAlign: 'center',
-    color: colors.accentDark,
   },
   fade: {
     position: 'absolute',
     left: 0,
     right: 0,
-    zIndex: 2,
   },
   fadeTop: {
     top: 0,

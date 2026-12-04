@@ -9,12 +9,14 @@ import com.expensio.backend.friends.exception.FriendErrorCode;
 import com.expensio.backend.friends.policy.ObligationDecision;
 import com.expensio.backend.friends.policy.SplitObligationPolicy;
 import com.expensio.backend.friends.repository.FriendAuditLogRepository;
+import com.expensio.backend.friends.repository.FriendReadRepository;
 import com.expensio.backend.friends.repository.FriendshipRepository;
 import com.expensio.backend.friends.repository.GuestRepository;
 import com.expensio.backend.friends.repository.ParticipantRepository;
 import com.expensio.backend.outbox.OutboxEvent;
 import com.expensio.backend.outbox.OutboxEventRepository;
 import com.expensio.backend.user.UserRepository;
+import com.expensio.backend.username.ReservedUsernames;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.MDC;
@@ -24,12 +26,20 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.*;
+import java.util.regex.Pattern;
 
 @Service
 public class GuestService {
 
     private static final List<FriendshipStatus> CAP_STATUSES =
             List.of(FriendshipStatus.PENDING, FriendshipStatus.ACCEPTED);
+    private static final int NAME_MAX_LENGTH = 100;
+    private static final int USERNAME_MIN_LENGTH = 2;
+    private static final int USERNAME_MAX_LENGTH = 50;
+    private static final Pattern USERNAME_PATTERN = Pattern.compile("^[a-z0-9_.-]+$");
+    private static final Pattern BIDI_AND_ZERO_WIDTH = Pattern.compile(
+            "[\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\u061C\\uFEFF]"
+    );
 
     private final UserRepository userRepository;
     private final ParticipantRepository participantRepository;
@@ -41,6 +51,7 @@ public class GuestService {
     private final FriendsProperties properties;
     private final ObjectMapper objectMapper;
     private final FriendsRateLimiter rateLimiter;
+    private final FriendReadRepository friendReadRepository;
 
     public GuestService(
             UserRepository userRepository,
@@ -54,7 +65,7 @@ public class GuestService {
             ObjectMapper objectMapper) {
         this(userRepository, participantRepository, guestRepository, friendshipRepository,
                 auditLogRepository, outboxEventRepository, splitObligationPolicy, properties,
-                objectMapper, new FriendsRateLimiter());
+                objectMapper, new FriendsRateLimiter(), null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -68,7 +79,8 @@ public class GuestService {
             SplitObligationPolicy splitObligationPolicy,
             FriendsProperties properties,
             ObjectMapper objectMapper,
-            FriendsRateLimiter rateLimiter) {
+            FriendsRateLimiter rateLimiter,
+            FriendReadRepository friendReadRepository) {
         this.userRepository = userRepository;
         this.participantRepository = participantRepository;
         this.guestRepository = guestRepository;
@@ -79,15 +91,19 @@ public class GuestService {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.rateLimiter = rateLimiter;
+        this.friendReadRepository = friendReadRepository;
     }
 
     @Transactional(readOnly = true)
     public GuestListResponse listGuests(UUID ownerId) {
-        List<GuestSummaryDto> guests = guestRepository
-                .findByOwnerUserIdAndRetiredAtIsNullOrderByCreatedAtAscIdAsc(ownerId)
-                .stream()
-                .map(this::toSummary)
-                .toList();
+        // Prefer JDBC join path (includes friendshipId without N+1).
+        List<GuestSummaryDto> guests = friendReadRepository != null
+                ? friendReadRepository.findActiveGuests(ownerId)
+                : guestRepository
+                        .findByOwnerUserIdAndRetiredAtIsNullOrderByCreatedAtAscIdAsc(ownerId)
+                        .stream()
+                        .map(this::toSummary)
+                        .toList();
         return new GuestListResponse(guests, guests.size(), properties.getGuestCap());
     }
 
@@ -115,8 +131,7 @@ public class GuestService {
         }
 
         String normalizedName = normalizeAndValidateName(request.name());
-
-        String normalizedUsername = request.username().trim().toLowerCase(Locale.ROOT);
+        String normalizedUsername = normalizeAndValidateUsername(request.username());
         String resolvedAvatar = resolveAndValidateAvatar(request.avatarId());
 
         if (guestRepository.existsByOwnerUserIdAndNormalizedUsername(ownerId, normalizedUsername)) {
@@ -199,12 +214,42 @@ public class GuestService {
     }
 
     private String normalizeAndValidateName(String rawName) {
-        String normalized = rawName == null ? "" : rawName.trim();
-        if (normalized.isEmpty() || normalized.length() > 100 || normalized.chars().anyMatch(Character::isISOControl)) {
+        String normalized = rawName == null ? "" : rawName;
+        normalized = BIDI_AND_ZERO_WIDTH.matcher(normalized).replaceAll("");
+        normalized = normalized.replaceAll("\\s+", " ").trim();
+        if (normalized.isEmpty()
+                || normalized.length() > NAME_MAX_LENGTH
+                || normalized.chars().anyMatch(Character::isISOControl)) {
             throw new FriendApiException(
                     FriendErrorCode.VALIDATION_ERROR,
-                    "Guest name must be 1 to 100 printable characters",
-                    Map.of("name", "must be 1 to 100 printable characters")
+                    "Guest name must be 1 to " + NAME_MAX_LENGTH + " printable characters",
+                    Map.of("name", "must be 1 to " + NAME_MAX_LENGTH + " printable characters")
+            );
+        }
+        return normalized;
+    }
+
+    private String normalizeAndValidateUsername(String rawUsername) {
+        String normalized = rawUsername == null ? "" : rawUsername.trim().toLowerCase(Locale.ROOT);
+        if (normalized.startsWith("@")) {
+            normalized = normalized.replaceFirst("^@+", "");
+        }
+        if (normalized.length() < USERNAME_MIN_LENGTH
+                || normalized.length() > USERNAME_MAX_LENGTH
+                || !USERNAME_PATTERN.matcher(normalized).matches()) {
+            throw new FriendApiException(
+                    FriendErrorCode.VALIDATION_ERROR,
+                    "Username must be " + USERNAME_MIN_LENGTH + "-" + USERNAME_MAX_LENGTH
+                            + " letters, numbers, underscores, dots, or hyphens",
+                    Map.of("username", "must be " + USERNAME_MIN_LENGTH + "-" + USERNAME_MAX_LENGTH
+                            + " letters, numbers, underscores, dots, or hyphens")
+            );
+        }
+        if (ReservedUsernames.isReserved(normalized)) {
+            throw new FriendApiException(
+                    FriendErrorCode.USERNAME_TAKEN,
+                    "This username is unavailable",
+                    Map.of("username", "This username is unavailable")
             );
         }
         return normalized;
@@ -244,13 +289,17 @@ public class GuestService {
     }
 
     private GuestSummaryDto toSummary(GuestProfile guest) {
+        UUID friendshipId = friendshipRepository.findBetween(guest.getOwnerUserId(), guest.getId())
+                .map(Friendship::getId)
+                .orElse(null);
         return new GuestSummaryDto(
                 guest.getId(),
                 guest.getName(),
                 guest.getUsername(),
                 guest.getAvatarId(),
                 true,
-                guest.getCreatedAt()
+                guest.getCreatedAt(),
+                friendshipId
         );
     }
 

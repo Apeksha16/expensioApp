@@ -11,6 +11,7 @@ import { ModuleLandingScreen } from '../screens/home/ModuleLandingScreen';
 import { ProfileScreen } from '../screens/home/ProfileScreen';
 import { EmailChangeScreen } from '../screens/home/EmailChangeScreen';
 import { FriendsScreen } from '../screens/friends/FriendsScreen';
+import { BudgetsScreen } from '../screens/budgets/BudgetsScreen';
 import { SplitStack } from './SplitStack';
 
 export type MainTabParamList = {
@@ -51,7 +52,7 @@ export function MainTabs() {
         options={{ headerShown: false }}
       />
       {FRIENDS_CONFIG.FRIENDS_ENABLED ? <Tab.Screen name="Friends" component={FriendsScreen} /> : null}
-      <Tab.Screen name="Budgets" component={ModuleLandingScreen} />
+      <Tab.Screen name="Budgets" component={BudgetsScreen} />
       <Tab.Screen name="Reports" component={ModuleLandingScreen} />
       <Tab.Screen name="Goals" component={ModuleLandingScreen} />
       <Tab.Screen name="UpcomingPayments" component={ModuleLandingScreen} />

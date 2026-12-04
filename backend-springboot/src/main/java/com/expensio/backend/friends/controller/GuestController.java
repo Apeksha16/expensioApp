@@ -1,5 +1,6 @@
 package com.expensio.backend.friends.controller;
 
+import com.expensio.backend.common.dto.ApiResponse;
 import com.expensio.backend.friends.dto.*;
 import com.expensio.backend.friends.service.GuestService;
 import com.expensio.backend.security.UserPrincipal;
@@ -22,43 +23,50 @@ public class GuestController {
     }
 
     @GetMapping
-    public ResponseEntity<GuestListResponse> listGuests(@AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(guestService.listGuests(principal.getUserId()));
+    public ResponseEntity<ApiResponse<GuestListResponse>> listGuests(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Guests retrieved successfully", guestService.listGuests(principal.getUserId())));
     }
 
     @PostMapping
-    public ResponseEntity<GuestCreatedResponse> createGuest(
+    public ResponseEntity<ApiResponse<GuestCreatedResponse>> createGuest(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CreateGuestRequest request) {
 
         GuestCreatedResponse response = guestService.createGuest(principal.getUserId(), request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Guest created successfully", response));
     }
 
     @PatchMapping("/{guestId}")
-    public ResponseEntity<GuestSummaryDto> updateGuestName(
+    public ResponseEntity<ApiResponse<GuestSummaryDto>> updateGuestName(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable("guestId") UUID guestId,
             @Valid @RequestBody UpdateGuestNameRequest request) {
 
-        return ResponseEntity.ok(guestService.updateGuestName(principal.getUserId(), guestId, request));
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Guest updated successfully",
+                guestService.updateGuestName(principal.getUserId(), guestId, request)
+        ));
     }
 
     @PatchMapping("/{guestId}/avatar")
-    public ResponseEntity<GuestSummaryDto> updateGuestAvatar(
+    public ResponseEntity<ApiResponse<GuestSummaryDto>> updateGuestAvatar(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable("guestId") UUID guestId,
             @Valid @RequestBody UpdateGuestAvatarRequest request) {
 
-        return ResponseEntity.ok(guestService.updateGuestAvatar(principal.getUserId(), guestId, request));
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Guest avatar updated successfully",
+                guestService.updateGuestAvatar(principal.getUserId(), guestId, request)
+        ));
     }
 
     @DeleteMapping("/{guestId}")
-    public ResponseEntity<Void> retireGuest(
+    public ResponseEntity<ApiResponse<Void>> retireGuest(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable("guestId") UUID guestId) {
 
         guestService.retireGuest(principal.getUserId(), guestId);
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok(ApiResponse.ok("Guest retired successfully", null));
     }
 }

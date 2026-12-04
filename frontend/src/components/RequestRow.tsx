@@ -156,6 +156,7 @@ export const RequestRow = React.memo(function RequestRow({
               accessibilityRole="button"
               accessibilityLabel={`Accept request from ${safeName}`}
               accessibilityState={{ disabled: resolvedLoading }}
+              disabled={resolvedLoading}
               onPress={handleAccept}
               hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
               style={({ pressed }) => [styles.acceptPill, pressed && styles.pressed]}
@@ -167,6 +168,7 @@ export const RequestRow = React.memo(function RequestRow({
               accessibilityRole="button"
               accessibilityLabel={`Decline request from ${safeName}`}
               accessibilityState={{ disabled: resolvedLoading }}
+              disabled={resolvedLoading}
               onPress={handleDecline}
               style={({ pressed }) => [styles.declineBtn, pressed && styles.iconPressed]}
             >
@@ -178,6 +180,7 @@ export const RequestRow = React.memo(function RequestRow({
             accessibilityRole="button"
             accessibilityLabel={`Cancel request to ${safeName}`}
             accessibilityState={{ disabled: resolvedLoading }}
+            disabled={resolvedLoading}
             onPress={handleCancel}
             style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
           >

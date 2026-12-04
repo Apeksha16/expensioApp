@@ -41,7 +41,16 @@ public class FriendsReadService {
     }
 
     public FriendsListResponse listFriends(UUID callerId, String cursor, Integer limit) {
-        int resolvedLimit = resolveLimit(limit);
+        // When limit is omitted, fetch enough to cover product caps so grouped buckets
+        // stay aligned with authoritative counts on the default mobile list call.
+        Integer effectiveRequested = limit;
+        if (effectiveRequested == null) {
+            effectiveRequested = Math.max(
+                    properties.getSearch().getDefaultLimit(),
+                    properties.getFriendCap() + properties.getGuestCap()
+            );
+        }
+        int resolvedLimit = resolveLimit(effectiveRequested);
 
         Instant cursorCreatedAt = null;
         UUID cursorId = null;
@@ -162,7 +171,19 @@ public class FriendsReadService {
     }
 
     private String normalizeAndValidateQuery(String query) {
-        String trimmed = query == null ? "" : query.trim();
+        String trimmed = query == null ? "" : query;
+        // Strip bidi / zero-width spoofing chars before length checks (aligned with mobile).
+        trimmed = trimmed
+                .replaceAll("[\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\u061C\\uFEFF]", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (trimmed.chars().anyMatch(Character::isISOControl)) {
+            throw new FriendApiException(
+                    FriendErrorCode.VALIDATION_ERROR,
+                    "Search query contains invalid characters",
+                    Map.of("q", "contains invalid characters")
+            );
+        }
         int min = properties.getSearch().getMinQueryLength();
         int max = properties.getSearch().getMaxQueryLength();
         if (trimmed.length() < min || trimmed.length() > max) {

@@ -1,6 +1,6 @@
 import { FRIENDS_CONFIG } from '../config/friendsConfig';
 import { isAbortError } from './api/friendsErrors';
-import { filterDefensivelyForSearch } from './friendsStore';
+import { filterDefensivelyForSearch, normalizeSearchQuery } from './friendsStore';
 import type { Friendship, SearchCandidate } from '../types/friends';
 
 export interface SearchControllerState {
@@ -24,6 +24,7 @@ export interface DebouncedSearchControllerOptions {
 export function createDebouncedSearchController(options: DebouncedSearchControllerOptions) {
   const debounceMs = options.debounceMs ?? FRIENDS_CONFIG.SEARCH_DEBOUNCE_MS;
   const minChars = options.minChars ?? FRIENDS_CONFIG.SEARCH_MIN_CHARS;
+  const maxChars = FRIENDS_CONFIG.SEARCH_MAX_CHARS;
 
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
   let activeAbort: AbortController | null = null;
@@ -91,8 +92,8 @@ export function createDebouncedSearchController(options: DebouncedSearchControll
     getState: () => state,
     search(rawText: string, immediate = false) {
       cancelPending();
-      const trimmed = rawText.trim();
-      if (trimmed.length < minChars) {
+      const trimmed = normalizeSearchQuery(rawText);
+      if (trimmed.length < minChars || trimmed.length > maxChars) {
         emit({
           searching: false,
           searched: false,

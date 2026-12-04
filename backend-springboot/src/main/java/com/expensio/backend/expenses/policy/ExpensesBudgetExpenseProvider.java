@@ -2,6 +2,7 @@ package com.expensio.backend.expenses.policy;
 
 import com.expensio.backend.budgets.domain.Budget;
 import com.expensio.backend.budgets.domain.BudgetSource;
+import com.expensio.backend.budgets.dto.UnallocatedExpenseDto;
 import com.expensio.backend.budgets.policy.BudgetExpenseProvider;
 import com.expensio.backend.budgets.repository.BudgetRepository;
 import com.expensio.backend.expenses.config.ExpensesProperties;
@@ -125,6 +126,59 @@ public class ExpensesBudgetExpenseProvider implements BudgetExpenseProvider {
         }
 
         return unallocated;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<UnallocatedExpenseDto> listUnallocatedExpenses(UUID userId, int year, int month, BudgetSource source) {
+        YearMonth ym = YearMonth.of(year, month);
+        List<Expense> expenses = expenseRepository.findAllVisibleForMonth(userId, ym.atDay(1), ym.atEndOfMonth());
+        if (expenses.isEmpty()) {
+            return List.of();
+        }
+
+        List<Budget> budgets = budgetRepository.findByUserIdAndYearAndMonthOrderByCreatedAtAscIdAsc(userId, year, month);
+        Set<UUID> validBudgetIds = new HashSet<>();
+        Set<BudgetKey> allocatedKeys = new HashSet<>();
+        for (Budget b : budgets) {
+            validBudgetIds.add(b.getId());
+            allocatedKeys.add(new BudgetKey(b.getCategoryId().toLowerCase(Locale.ROOT), b.getSource()));
+        }
+
+        Map<UUID, ExpenseParticipant> userParticipants = loadUserParticipants(userId, expenses);
+        List<UnallocatedExpenseDto> rows = new ArrayList<>();
+        for (Expense e : expenses) {
+            BudgetSource derivedSource = expensesProperties.resolveBudgetSource(e.getPaymentMode());
+            if (source != null && derivedSource != source) {
+                continue;
+            }
+            ExpenseParticipant participant = userParticipants.get(e.getId());
+            boolean isCreator = e.getCreatorUserId().equals(userId);
+            boolean matchedByCreatorBudget = isCreator
+                    && allocatedKeys.contains(new BudgetKey(e.getCategoryId().toLowerCase(Locale.ROOT), derivedSource));
+            boolean matchedByAssignedBudget = !isCreator
+                    && participant != null
+                    && participant.getAssignedBudgetId() != null
+                    && validBudgetIds.contains(participant.getAssignedBudgetId());
+            if (matchedByCreatorBudget || matchedByAssignedBudget) {
+                continue;
+            }
+            long amount = e.isSplit()
+                    ? (participant != null ? participant.getShareMinor() : 0L)
+                    : e.getAmountMinor();
+            if (amount <= 0L) {
+                continue;
+            }
+            rows.add(new UnallocatedExpenseDto(
+                    e.getId(),
+                    e.getName(),
+                    e.getCategoryId(),
+                    amount,
+                    derivedSource,
+                    e.getExpenseDate()
+            ));
+        }
+        return rows;
     }
 
     @Override

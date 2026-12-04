@@ -12,12 +12,6 @@ public class UsernameGeneratorService {
 
     private static final Logger log = LoggerFactory.getLogger(UsernameGeneratorService.class);
 
-    private static final Set<String> RESERVED_USERNAMES = Set.of(
-            "admin", "administrator", "root", "system", "expensio", "support",
-            "moderator", "help", "api", "auth", "null", "undefined", "guest",
-            "superuser", "contact", "security", "test", "demo", "billing", "info"
-    );
-
     private final UserProfileRepository userProfileRepository;
 
     public UsernameGeneratorService(UserProfileRepository userProfileRepository) {
@@ -104,7 +98,7 @@ public class UsernameGeneratorService {
             return false;
         }
         String normalized = normalize(username);
-        if (RESERVED_USERNAMES.contains(normalized)) {
+        if (ReservedUsernames.isReserved(normalized)) {
             return false;
         }
         return !userProfileRepository.existsByUsernameIgnoreCase(normalized);

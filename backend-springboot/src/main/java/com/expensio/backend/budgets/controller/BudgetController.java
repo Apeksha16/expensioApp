@@ -1,9 +1,11 @@
 package com.expensio.backend.budgets.controller;
 
+import com.expensio.backend.budgets.domain.BudgetSource;
 import com.expensio.backend.budgets.dto.*;
 import com.expensio.backend.budgets.service.BudgetCarryForwardService;
 import com.expensio.backend.budgets.service.BudgetCommandService;
 import com.expensio.backend.budgets.service.BudgetReadService;
+import com.expensio.backend.common.dto.ApiResponse;
 import com.expensio.backend.security.UserPrincipal;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -37,62 +40,87 @@ public class BudgetController {
     }
 
     @GetMapping
-    public ResponseEntity<BudgetsMonthResponse> listBudgetsForMonth(
+    public ResponseEntity<ApiResponse<BudgetsMonthResponse>> listBudgetsForMonth(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(value = "month", required = false) Integer month,
             @RequestParam(value = "year", required = false) Integer year) {
 
-        return ResponseEntity.ok(budgetReadService.getBudgetsForMonth(principal.getUserId(), month, year));
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Budgets retrieved successfully",
+                budgetReadService.getBudgetsForMonth(principal.getUserId(), month, year)
+        ));
+    }
+
+    @GetMapping("/unallocated")
+    public ResponseEntity<ApiResponse<List<UnallocatedExpenseDto>>> listUnallocated(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(value = "month", required = false) Integer month,
+            @RequestParam(value = "year", required = false) Integer year,
+            @RequestParam(value = "source", required = false) BudgetSource source) {
+
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Unallocated expenses retrieved successfully",
+                budgetReadService.listUnallocated(principal.getUserId(), month, year, source)
+        ));
     }
 
     @GetMapping("/metadata")
-    public ResponseEntity<BudgetMetadataResponse> getMetadata() {
-        return ResponseEntity.ok(budgetReadService.getMetadata());
+    public ResponseEntity<ApiResponse<BudgetMetadataResponse>> getMetadata() {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Budget metadata retrieved successfully",
+                budgetReadService.getMetadata()
+        ));
     }
 
     @PostMapping
-    public ResponseEntity<BudgetItemDto> createBudget(
+    public ResponseEntity<ApiResponse<BudgetItemDto>> createBudget(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CreateBudgetRequest request) {
 
         BudgetItemDto created = budgetCommandService.createBudget(principal.getUserId(), request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(created);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Budget created successfully", created));
     }
 
     @PatchMapping("/{budgetId}")
-    public ResponseEntity<BudgetItemDto> updateBudget(
+    public ResponseEntity<ApiResponse<BudgetItemDto>> updateBudget(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable("budgetId") UUID budgetId,
             @Valid @RequestBody UpdateBudgetRequest request) {
 
-        return ResponseEntity.ok(budgetCommandService.updateBudget(principal.getUserId(), budgetId, request));
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Budget updated successfully",
+                budgetCommandService.updateBudget(principal.getUserId(), budgetId, request)
+        ));
     }
 
     @DeleteMapping("/{budgetId}")
-    public ResponseEntity<Void> deleteBudget(
+    public ResponseEntity<ApiResponse<Void>> deleteBudget(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable("budgetId") UUID budgetId) {
 
         budgetCommandService.deleteBudget(principal.getUserId(), budgetId);
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok(ApiResponse.ok("Budget deleted successfully", null));
     }
 
     @PostMapping("/carry-forward")
-    public ResponseEntity<CarryForwardResponse> carryForward(
+    public ResponseEntity<ApiResponse<CarryForwardResponse>> carryForward(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody(required = false) CarryForwardRequest request) {
 
         Integer month = request != null ? request.month() : null;
         Integer year = request != null ? request.year() : null;
-        return ResponseEntity.ok(budgetCarryForwardService.processCarryForwardForUser(
-                principal.getUserId(), month, year));
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Carry forward processed",
+                budgetCarryForwardService.processCarryForwardForUser(principal.getUserId(), month, year)
+        ));
     }
 
     @PostMapping("/assign-share")
-    public ResponseEntity<Void> assignShareToBudget(
+    public ResponseEntity<ApiResponse<Void>> assignShareToBudget(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody AssignExpenseShareRequest request) {
         budgetCommandService.assignParticipantShare(principal.getUserId(), request.expenseId(), request.budgetId());
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok(ApiResponse.ok("Expense assigned successfully", null));
     }
 }

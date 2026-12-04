@@ -7,6 +7,7 @@ import {
   FlatList,
   Platform,
   Pressable,
+  RefreshControl,
   StyleSheet,
   Text,
   View,
@@ -105,6 +106,7 @@ export function FriendsScreen() {
     outgoingFriendships,
     friendCounts,
     friendsLoading,
+    friendsRefreshing,
     friendsError,
     friendsNormalizedError,
     friendsSyncMeta,
@@ -589,8 +591,8 @@ export function FriendsScreen() {
                 item.showQuota ? (
                   <QuotaMeter
                     used={friendCounts.guests}
-                    total={MAX_GUESTS_PER_OWNER}
-                    label={`${friendCounts.guests} of ${MAX_GUESTS_PER_OWNER}`}
+                    total={friendCounts.guestCap ?? MAX_GUESTS_PER_OWNER}
+                    label={`${friendCounts.guests} of ${friendCounts.guestCap ?? MAX_GUESTS_PER_OWNER}`}
                   />
                 ) : undefined
               }
@@ -731,8 +733,8 @@ export function FriendsScreen() {
         {showSearch ? (
           <InputField
             value={filterQuery}
-            onChangeText={(val) => setFilterQuery(val.slice(0, 60))}
-            maxLength={60}
+            onChangeText={(val) => setFilterQuery(val.slice(0, FRIENDS_CONFIG.SEARCH_MAX_CHARS))}
+            maxLength={FRIENDS_CONFIG.SEARCH_MAX_CHARS}
             placeholder="Search friends or @username"
             autoCapitalize="none"
             autoCorrect={false}
@@ -888,6 +890,17 @@ export function FriendsScreen() {
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             onScrollBeginDrag={() => interactionStore.setActiveSwipeId(null)}
+            refreshControl={(
+              <RefreshControl
+                refreshing={friendsRefreshing}
+                onRefresh={() => {
+                  interactionStore.setActiveSwipeId(null);
+                  void refreshFriends();
+                }}
+                tintColor={colors.accent}
+                colors={[colors.accent]}
+              />
+            )}
             removeClippedSubviews={Platform.OS !== 'web'}
             initialNumToRender={14}
             maxToRenderPerBatch={12}
@@ -922,6 +935,7 @@ export function FriendsScreen() {
         onSendRequest={sendFriendRequest}
         onCreateGuest={createGuestFriend}
         guestCount={friendCounts.guests}
+        guestCap={friendCounts.guestCap ?? MAX_GUESTS_PER_OWNER}
         currentUserId={profile?.id || profile?.userId}
         existingFriendships={friendships}
       />

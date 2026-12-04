@@ -78,8 +78,9 @@ export function SwipeRevealRow({
     // Deliberately avoid pulling in react-native-reanimated (~1.5 MB native/JS dep);
     // translateX transitions use RN Animated.spring with useNativeDriver: true.
     disableReanimated: true,
-    activeOffsetX: [-8, 8],
-    failOffsetY: [-10, 10],
+    // Prefer vertical list scroll; activate swipe only after clear horizontal intent.
+    activeOffsetX: [-12, 12],
+    failOffsetY: [-8, 8],
     onBegin: () => {
       didActivateRef.current = false;
       translateX.stopAnimation((currentValue) => {

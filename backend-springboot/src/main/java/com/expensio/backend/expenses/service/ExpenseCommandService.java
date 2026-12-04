@@ -1,6 +1,7 @@
 package com.expensio.backend.expenses.service;
 
 import com.expensio.backend.budgets.domain.Budget;
+import com.expensio.backend.budgets.realtime.BudgetMonthSignal;
 import com.expensio.backend.budgets.repository.BudgetRepository;
 import com.expensio.backend.expenses.config.ExpensesProperties;
 import com.expensio.backend.expenses.domain.*;
@@ -42,6 +43,19 @@ public class ExpenseCommandService {
     private final ExpensesProperties properties;
     private final FriendsRateLimiter rateLimiter;
     private final Clock clock;
+    private BudgetMonthSignal budgetMonthSignal;
+
+    @Autowired(required = false)
+    public void setBudgetMonthSignal(BudgetMonthSignal budgetMonthSignal) {
+        this.budgetMonthSignal = budgetMonthSignal;
+    }
+
+    private void signalBudgetMonth(UUID userId, LocalDate expenseDate) {
+        if (budgetMonthSignal == null || expenseDate == null) {
+            return;
+        }
+        budgetMonthSignal.monthChanged(userId, expenseDate.getMonthValue(), expenseDate.getYear());
+    }
 
     public ExpenseCommandService(
             ExpenseRepository expenseRepository,
@@ -169,6 +183,8 @@ public class ExpenseCommandService {
             ));
         }
 
+        signalBudgetMonth(userId, saved.getExpenseDate());
+
         String action = isSplit ? "SPLIT_EXPENSE_CREATED" : "EXPENSE_CREATED";
         auditLogRepository.save(new ExpenseAuditLog(
                 saved.getId(),
@@ -254,6 +270,8 @@ public class ExpenseCommandService {
                 MDC.get("requestId")
         ));
 
+        signalBudgetMonth(userId, saved.getExpenseDate());
+
         if (isSplit || wasSplit) {
             outboxEventRepository.save(new ExpenseOutboxEvent(
                     "EXPENSE",
@@ -287,6 +305,7 @@ public class ExpenseCommandService {
 
         expense.setDeletedAt(Instant.now(clock));
         expenseRepository.saveAndFlush(expense);
+        signalBudgetMonth(userId, expense.getExpenseDate());
 
         auditLogRepository.save(new ExpenseAuditLog(
                 expense.getId(),

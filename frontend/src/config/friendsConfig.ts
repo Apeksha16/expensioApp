@@ -15,43 +15,48 @@ const isDevRuntime =
     ? runtimeGlobal.__DEV__
     : rawEnv.NODE_ENV !== 'production';
 
-// Ship-gate Friends off in release builds until Spring Boot /api/v1/friends/* ships (F-01 Track A).
+// Ship-gate Friends off in release builds unless explicitly enabled.
 const friendsEnabled = isDevRuntime
   ? rawEnv.FRIENDS_ENABLED !== 'false'
   : rawEnv.FRIENDS_ENABLED === 'true';
 
+/** Opt-in mock only — live Spring Boot Friends APIs are the default when Friends is on. */
+const useFriendsMock =
+  isDevRuntime
+  && friendsEnabled
+  && rawEnv.USE_FRIENDS_MOCK === 'true';
+
 export const FRIENDS_CONFIG = {
   /**
    * Release feature gate for the entire Friends surface (Home tile, Splits entry,
-   * Friends tab/stack, and background sync). Off in production until backend ships.
+   * Friends tab/stack, and background sync).
    */
   FRIENDS_ENABLED: friendsEnabled,
 
   /**
-   * Proposed REST prefix from the Friends spec (/api/v1/friends).
-   * Change here in one place if the Spring Boot server mounts at /v1/friends.
+   * REST prefix for Spring Boot Friends module.
    */
   API_PREFIX: (rawEnv.FRIENDS_API_PREFIX || '/api/v1/friends').replace(/\/+$/, ''),
 
   /**
    * Mock adapter is strictly prohibited in production builds.
-   * In dev/test, defaults to true until Spring Boot /api/v1/friends routes go live
-   * (override with USE_FRIENDS_MOCK=false to hit live server).
+   * Enable in dev only with USE_FRIENDS_MOCK=true.
    */
-  USE_FRIENDS_MOCK: isDevRuntime && friendsEnabled && rawEnv.USE_FRIENDS_MOCK !== 'false',
+  USE_FRIENDS_MOCK: useFriendsMock,
 
   /**
-   * Gate guest avatar editing UI behind a flag until
-   * PATCH /api/v1/friends/guests/{guestId}/avatar exists on backend.
+   * Guest avatar editing — available whenever Friends is on (backend PATCH exists).
    */
   ENABLE_GUEST_AVATAR_EDIT:
-    rawEnv.ENABLE_GUEST_AVATAR_EDIT === 'true'
-    || (isDevRuntime && friendsEnabled && rawEnv.USE_FRIENDS_MOCK !== 'false' && rawEnv.ENABLE_GUEST_AVATAR_EDIT !== 'false'),
+    friendsEnabled && rawEnv.ENABLE_GUEST_AVATAR_EDIT !== 'false',
 
   /**
-   * Optional real-time SSE/WebSocket adapter (off by default per §4).
+   * STOMP invalidate channel — on by default for live Friends; disable with ENABLE_FRIENDS_REALTIME=false.
    */
-  ENABLE_REALTIME: rawEnv.ENABLE_FRIENDS_REALTIME === 'true',
+  ENABLE_REALTIME:
+    friendsEnabled
+    && !useFriendsMock
+    && rawEnv.ENABLE_FRIENDS_REALTIME !== 'false',
 
   /**
    * Light foreground polling while Friends screen is visible.
@@ -64,10 +69,19 @@ export const FRIENDS_CONFIG = {
    * Search behavior constants (§3.2 / §5).
    */
   SEARCH_DEBOUNCE_MS: 500,
-  SEARCH_MIN_CHARS: 1,
+  /** Must match backend `app.friends.search.min-query-length`. */
+  SEARCH_MIN_CHARS: 2,
+  /** Must match backend `app.friends.search.max-query-length`. */
+  SEARCH_MAX_CHARS: 50,
   SEARCH_REVEAL_THRESHOLD: 8,
   SEARCH_PAGE_SIZE: 25,
   LIST_PAGE_SIZE: 50,
+  /** Guest name/username caps — must match CreateGuestRequest / GuestService. */
+  GUEST_NAME_MAX: 100,
+  GUEST_USERNAME_MIN: 2,
+  GUEST_USERNAME_MAX: 50,
+  /** Coalesce STOMP invalidations into a single list refetch. */
+  REALTIME_DEBOUNCE_MS: 300,
 
   /**
    * Optional non-zero balance chip on accepted friend rows (off by default:

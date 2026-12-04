@@ -187,6 +187,14 @@ public class BudgetReadService {
         );
     }
 
+    public List<UnallocatedExpenseDto> listUnallocated(UUID userId, Integer monthParam, Integer yearParam, BudgetSource source) {
+        YearMonth current = YearMonth.now(clock);
+        int month = monthParam != null ? monthParam : current.getMonthValue();
+        int year = yearParam != null ? yearParam : current.getYear();
+        validatePeriod(month, year);
+        return expenseProvider.listUnallocatedExpenses(userId, year, month, source);
+    }
+
     public static void validatePeriod(int month, int year) {
         if (month < 1 || month > 12 || year < 2000 || year > 2100) {
             throw new BudgetApiException(

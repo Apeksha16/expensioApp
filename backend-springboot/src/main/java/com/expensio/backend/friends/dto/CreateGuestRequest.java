@@ -11,7 +11,10 @@ public record CreateGuestRequest(
 
         @NotBlank(message = "username is required")
         @Size(min = 2, max = 50, message = "username must be between 2 and 50 characters")
-        @Pattern(regexp = "^[A-Za-z0-9_.-]+$", message = "username may only contain letters, numbers, underscores, dots, and hyphens")
+        @Pattern(
+                regexp = "^[A-Za-z0-9_.-]+$",
+                message = "username may only contain letters, numbers, underscores, dots, and hyphens"
+        )
         String username,
 
         String avatarId

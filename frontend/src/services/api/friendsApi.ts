@@ -16,13 +16,21 @@ import type {
   SearchCandidate,
   UpdateGuestAvatarInput,
 } from '../../types/friends';
-import { partitionFriendships, normalizeHandle } from '../friendsStore';
+import { partitionFriendships, normalizeHandle, normalizeSearchQuery } from '../friendsStore';
 import { apiClient } from './apiClient';
 import {
   isAbortError,
   isRetryableFriendsReadError,
   normalizeFriendsError,
 } from './friendsErrors';
+import {
+  mapFriendsListResponse,
+  mapFriendshipDto,
+  mapGuestCreatedResponse,
+  mapGuestSummaryToFriendship,
+  mapRemovalPreflight,
+  mapSearchResponse,
+} from './friendsMappers';
 import { logger } from '../../utils/logger';
 
 function getDevMockAdapter(): typeof import('./friendsMockAdapter').friendsMockAdapter | null {
@@ -30,6 +38,16 @@ function getDevMockAdapter(): typeof import('./friendsMockAdapter').friendsMockA
     return (require('./friendsMockAdapter') as typeof import('./friendsMockAdapter')).friendsMockAdapter;
   }
   return null;
+}
+
+/** Accept standard ApiResponse envelope or raw Spring body. */
+function unwrapFriendsBody(response: { data?: unknown; success?: boolean } | unknown): unknown {
+  if (!response || typeof response !== 'object') return response;
+  const record = response as { data?: unknown; success?: boolean };
+  if (typeof record.success === 'boolean' && 'data' in record) {
+    return record.data;
+  }
+  return response;
 }
 
 export interface FriendsCachePayload {
@@ -195,23 +213,56 @@ export const friendsApi = {
     }
 
     return withSafeReadRetry(async () => {
-      const qs = buildQueryString({ page, limit, cursor });
-      const response = await apiClient.get<FriendsGroupedData>(
-        `${FRIENDS_CONFIG.API_PREFIX}${qs}`,
-        { requiresAuth: true, signal },
-      );
-      const raw = response.data;
-      const all = [
-        ...(raw?.accepted ?? []),
-        ...(raw?.incoming ?? []),
-        ...(raw?.outgoing ?? []),
-      ];
-      const grouped: FriendsGroupedData = {
-        ...partitionFriendships(all),
-        nextCursor: raw?.nextCursor ?? null,
+      // Walk cursors until exhausted so UI never misses pending buckets under caps.
+      let nextCursor: string | null | undefined = cursor ?? null;
+      let pages = 0;
+      const accepted: Friendship[] = [];
+      const incoming: Friendship[] = [];
+      const outgoing: Friendship[] = [];
+      let counts: FriendsGroupedData['counts'] | undefined;
+      const seen = new Set<string>();
+
+      do {
+        const qs = buildQueryString({
+          page: pages === 0 ? page : undefined,
+          limit,
+          cursor: nextCursor,
+        });
+        const response = await apiClient.get<unknown>(
+          `${FRIENDS_CONFIG.API_PREFIX}${qs}`,
+          { requiresAuth: true, signal },
+        );
+        const grouped = mapFriendsListResponse(unwrapFriendsBody(response), ownerId);
+        counts = grouped.counts;
+        for (const item of [...grouped.accepted, ...grouped.incoming, ...grouped.outgoing]) {
+          if (seen.has(item.friendshipId)) continue;
+          seen.add(item.friendshipId);
+          if (item.status === 'ACCEPTED') accepted.push(item);
+          else if (item.direction === 'INCOMING') incoming.push(item);
+          else outgoing.push(item);
+        }
+        nextCursor = grouped.nextCursor;
+        pages += 1;
+      } while (nextCursor && pages < 5 && !signal?.aborted);
+
+      const merged = partitionFriendships([...accepted, ...incoming, ...outgoing]);
+      const result: FriendsGroupedData = {
+        ...merged,
+        counts: counts
+          ? {
+              ...merged.counts,
+              ...counts,
+              // Prefer server caps/totals; keep list-derived bucket lengths if server omitted.
+              accepted: counts.accepted ?? merged.counts.accepted,
+              incoming: counts.incoming ?? merged.counts.incoming,
+              outgoing: counts.outgoing ?? merged.counts.outgoing,
+              guests: counts.guests ?? merged.counts.guests,
+            }
+          : merged.counts,
+        nextCursor: null,
       };
-      await writeFriendsCache(grouped, ownerId);
-      return grouped;
+      await writeFriendsCache(result, ownerId);
+      return result;
     }, signal);
   },
 
@@ -222,8 +273,9 @@ export const friendsApi = {
     query: string,
     options: SearchCandidatesOptions = {},
   ): Promise<SearchCandidate[]> {
-    const trimmed = normalizeHandle(query);
+    const trimmed = normalizeSearchQuery(query);
     if (trimmed.length < FRIENDS_CONFIG.SEARCH_MIN_CHARS) return [];
+    if (trimmed.length > FRIENDS_CONFIG.SEARCH_MAX_CHARS) return [];
 
     const {
       currentUserId = 'me',
@@ -241,11 +293,11 @@ export const friendsApi = {
 
     return withSafeReadRetry(async () => {
       const qs = buildQueryString({ q: trimmed, page, limit, cursor });
-      const response = await apiClient.get<SearchCandidate[]>(
+      const response = await apiClient.get<unknown>(
         `${FRIENDS_CONFIG.API_PREFIX}/search${qs}`,
         { requiresAuth: true, signal },
       );
-      return Array.isArray(response.data) ? response.data : [];
+      return mapSearchResponse(unwrapFriendsBody(response));
     }, signal);
   },
 
@@ -262,12 +314,16 @@ export const friendsApi = {
     }
 
     try {
-      const response = await apiClient.post<Friendship>(
+      const response = await apiClient.post<unknown>(
         `${FRIENDS_CONFIG.API_PREFIX}/requests`,
         { addresseeId: targetUser.id },
         { requiresAuth: true },
       );
-      return response.data;
+      const mapped = mapFriendshipDto(unwrapFriendsBody(response), ownerId);
+      if (!mapped) {
+        throw new Error('Invalid send-request response from server.');
+      }
+      return mapped;
     } catch (err) {
       throw normalizeFriendsError(err);
     }
@@ -283,20 +339,24 @@ export const friendsApi = {
     }
 
     try {
-      const response = await apiClient.post<Friendship>(
+      const response = await apiClient.post<unknown>(
         `${FRIENDS_CONFIG.API_PREFIX}/${encodeURIComponent(friendshipId)}/accept`,
         {},
         { requiresAuth: true },
       );
-      return response.data;
+      const mapped = mapFriendshipDto(unwrapFriendsBody(response), ownerId);
+      if (!mapped) {
+        throw new Error('Invalid accept-request response from server.');
+      }
+      return mapped;
     } catch (err) {
       throw normalizeFriendsError(err);
     }
   },
 
   /**
-   * Optional preflight check if backend exposes it; returns null when unavailable
-   * so caller always falls back to honoring DELETE /api/v1/friends/{friendshipId}.
+   * GET /api/v1/friends/{friendshipId}/removal-preflight
+   * Soft-fails to null on transport/404 so DELETE remains the authority.
    */
   async getRemovalPreflight(
     friendshipId: string,
@@ -308,14 +368,12 @@ export const friendsApi = {
     }
 
     try {
-      const response = await apiClient.get<PreflightRemovalResult>(
+      const response = await apiClient.get<unknown>(
         `${FRIENDS_CONFIG.API_PREFIX}/${encodeURIComponent(friendshipId)}/removal-preflight`,
         { requiresAuth: true },
       );
-      return response.data ?? null;
-    } catch (err) {
-      const normalized = normalizeFriendsError(err);
-      if (normalized.kind === '404') return null;
+      return mapRemovalPreflight(unwrapFriendsBody(response));
+    } catch {
       return null;
     }
   },
@@ -351,7 +409,7 @@ export const friendsApi = {
     }
 
     try {
-      const response = await apiClient.post<Friendship>(
+      const response = await apiClient.post<unknown>(
         `${FRIENDS_CONFIG.API_PREFIX}/guests`,
         {
           name: input.name.trim(),
@@ -360,7 +418,11 @@ export const friendsApi = {
         },
         { requiresAuth: true },
       );
-      return response.data;
+      const mapped = mapGuestCreatedResponse(unwrapFriendsBody(response), ownerId);
+      if (!mapped) {
+        throw new Error('Invalid create-guest response from server.');
+      }
+      return mapped;
     } catch (err) {
       throw normalizeFriendsError(err);
     }
@@ -373,6 +435,7 @@ export const friendsApi = {
     guestId: string,
     payload: UpdateGuestAvatarInput,
     ownerId?: string | null,
+    friendshipId?: string | null,
   ): Promise<Friendship> {
     const mockAdapter = getDevMockAdapter();
     if (mockAdapter) {
@@ -380,12 +443,78 @@ export const friendsApi = {
     }
 
     try {
-      const response = await apiClient.patch<Friendship>(
+      const response = await apiClient.patch<unknown>(
         `${FRIENDS_CONFIG.API_PREFIX}/guests/${encodeURIComponent(guestId)}/avatar`,
-        payload,
+        { avatarId: payload.avatarId ?? null },
         { requiresAuth: true },
       );
-      return response.data;
+      const mapped = mapGuestSummaryToFriendship(unwrapFriendsBody(response), friendshipId, ownerId);
+      if (!mapped) {
+        throw new Error('Invalid guest-avatar response from server.');
+      }
+      return mapped;
+    } catch (err) {
+      throw normalizeFriendsError(err);
+    }
+  },
+
+  /**
+   * PATCH /api/v1/friends/guests/{guestId}
+   */
+  async updateGuestName(
+    guestId: string,
+    name: string,
+    ownerId?: string | null,
+    friendshipId?: string | null,
+  ): Promise<Friendship> {
+    const mockAdapter = getDevMockAdapter();
+    if (mockAdapter) {
+      // Mock adapter has no rename — refresh list after local no-op.
+      const grouped = await mockAdapter.listFriends(ownerId);
+      const target = grouped.accepted.find((item) => item.person.id === guestId && item.person.isGuest);
+      if (!target) throw normalizeFriendsError(new Error('Guest not found'));
+      return {
+        ...target,
+        person: { ...target.person, displayName: name.trim() },
+      };
+    }
+
+    try {
+      const response = await apiClient.patch<unknown>(
+        `${FRIENDS_CONFIG.API_PREFIX}/guests/${encodeURIComponent(guestId)}`,
+        { name: name.trim() },
+        { requiresAuth: true },
+      );
+      const mapped = mapGuestSummaryToFriendship(unwrapFriendsBody(response), friendshipId, ownerId);
+      if (!mapped) {
+        throw new Error('Invalid guest-name response from server.');
+      }
+      return mapped;
+    } catch (err) {
+      throw normalizeFriendsError(err);
+    }
+  },
+
+  /**
+   * DELETE /api/v1/friends/guests/{guestId}
+   */
+  async retireGuest(guestId: string, ownerId?: string | null): Promise<void> {
+    const mockAdapter = getDevMockAdapter();
+    if (mockAdapter) {
+      const grouped = await mockAdapter.listFriends(ownerId);
+      const target = grouped.accepted.find((item) => item.person.id === guestId && item.person.isGuest);
+      if (target) {
+        await mockAdapter.deleteRelationship(target.friendshipId, ownerId);
+      }
+      return;
+    }
+
+    try {
+      await apiClient.delete(
+        `${FRIENDS_CONFIG.API_PREFIX}/guests/${encodeURIComponent(guestId)}`,
+        undefined,
+        { requiresAuth: true },
+      );
     } catch (err) {
       throw normalizeFriendsError(err);
     }

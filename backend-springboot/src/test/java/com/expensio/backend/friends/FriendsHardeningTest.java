@@ -142,12 +142,12 @@ class FriendsHardeningTest {
         FriendsCommandService commandService = new FriendsCommandService(
                 userRepositoryProxy(), userProfileRepositoryProxy(), participantRepositoryProxy(),
                 friendshipRepositoryProxy(), auditLogRepositoryProxy(), outboxRepositoryProxy(),
-                clearPolicy, properties, objectMapper, rateLimiter
+                clearPolicy, properties, objectMapper, rateLimiter, null
         );
         GuestService guestService = new GuestService(
                 userRepositoryProxy(), participantRepositoryProxy(), guestRepositoryProxy(),
                 friendshipRepositoryProxy(), auditLogRepositoryProxy(), outboxRepositoryProxy(),
-                clearPolicy, properties, objectMapper, rateLimiter
+                clearPolicy, properties, objectMapper, rateLimiter, null
         );
 
         JwtProperties jwtProps = new JwtProperties();
@@ -268,7 +268,7 @@ class FriendsHardeningTest {
 
         activeCaller.set(USER_B);
         mockMvc.perform(post("/api/v1/friends/" + f1 + "/accept")).andExpect(status().isOk());
-        mockMvc.perform(delete("/api/v1/friends/" + f1)).andExpect(status().isNoContent());
+        mockMvc.perform(delete("/api/v1/friends/" + f1)).andExpect(status().isOk());
 
         // 2. Guest create, edit name, edit avatar, retire
         activeCaller.set(USER_A);
@@ -279,7 +279,7 @@ class FriendsHardeningTest {
                         .content("{\"name\":\"Renamed\"}")).andExpect(status().isOk());
         mockMvc.perform(patch("/api/v1/friends/guests/" + g1 + "/avatar").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"avatarId\":\"avatar_2\"}")).andExpect(status().isOk());
-        mockMvc.perform(delete("/api/v1/friends/guests/" + g1)).andExpect(status().isNoContent());
+        mockMvc.perform(delete("/api/v1/friends/guests/" + g1)).andExpect(status().isOk());
 
         List<String> actions = auditLogs.stream().map(FriendAuditLog::getAction).toList();
         assertThat(actions).containsExactly(

@@ -25,6 +25,10 @@ export interface FriendsCounts {
   incoming: number;
   outgoing: number;
   guests: number;
+  /** Server authoritative; falls back to MAX_* constants when omitted. */
+  totalUsed?: number;
+  friendCap?: number;
+  guestCap?: number;
 }
 
 export interface FriendsGroupedData {
@@ -81,6 +85,7 @@ export type FriendsErrorAction = 'retry' | 'relogin' | 'view_in_splits' | 'none'
 export interface FriendsFieldErrors {
   name?: string;
   username?: string;
+  avatarId?: string;
 }
 
 export interface FriendsPaginationParams {
@@ -95,6 +100,7 @@ export interface FriendsSyncMeta {
   hasNewIncomingAlert: boolean;
 }
 
+/** Defaults aligned with FriendsProperties / FRIENDS_VALIDATION — prefer server counts when present. */
 export const MAX_GUESTS_PER_OWNER = 5;
 export const MAX_FRIEND_RELATIONSHIPS = 10;
 

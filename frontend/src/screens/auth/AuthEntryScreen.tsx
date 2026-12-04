@@ -13,6 +13,7 @@ import {
   fontFamilies,
 } from '../../auth/tokens';
 import { AuthLottieIcon } from '../../components/auth';
+import { AMOUNT_REEL_DURATION_MS, RollingCurrency } from '../../components/RollingCurrency';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { ScreenStatusBar } from '../../components/ScreenStatusBar';
@@ -177,6 +178,12 @@ export function AuthEntryScreen() {
             <Text style={styles.titleAccent}>your way</Text>
           </Text>
           <Text style={styles.subtitle}>Track, split, and plan — all in one place.</Text>
+          <Text style={styles.balanceLabel}>THIS MONTH</Text>
+          <RollingCurrency
+            durationMs={AMOUNT_REEL_DURATION_MS}
+            fadeColor={authColors.deepGreen}
+            style={[styles.balanceValue, isCompactHeight && styles.balanceValueCompact]}
+          />
         </View>
 
         <View style={[styles.actions, isCompactHeight && styles.actionsCompact]}>
@@ -277,6 +284,19 @@ const styles = StyleSheet.create({
     ...authType.body,
     color: authColors.heroTextMuted,
     maxWidth: 280,
+  },
+  balanceLabel: {
+    ...authType.caption,
+    color: authColors.heroTextSubtle,
+    marginTop: authSpacing.md,
+  },
+  balanceValue: {
+    ...authType.display,
+    color: authColors.lime,
+  },
+  balanceValueCompact: {
+    fontSize: 28,
+    lineHeight: 32,
   },
   actions: {
     gap: authSpacing.sm,

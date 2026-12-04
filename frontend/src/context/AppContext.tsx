@@ -48,6 +48,7 @@ import {
   isGuestOwnedByUser,
   partitionFriendships,
 } from '../services/friendsStore';
+import { createFriendsStompTransport } from '../services/friendsRealtimeStomp';
 import { FriendsSyncController } from '../services/friendsSync';
 import { createDefaultPreferences, clearPersistedUserSession } from '../services/sessionCleanup';
 import { createSplitExpense } from '../utils/splits';
@@ -283,6 +284,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
   const [recurringPayments, setRecurringPayments] = useState<RecurringPayment[]>([]);
   const [friendships, setFriendships] = useState<Friendship[]>([]);
+  const [serverFriendCounts, setServerFriendCounts] = useState<FriendsCounts | null>(null);
   const [friendsLoading, setFriendsLoading] = useState(false);
   const [friendsRefreshing, setFriendsRefreshing] = useState(false);
   const [friendsError, setFriendsError] = useState<string | null>(null);
@@ -328,7 +330,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const acceptedFriendships = partitionedFriendships.accepted;
   const incomingFriendships = partitionedFriendships.incoming;
   const outgoingFriendships = partitionedFriendships.outgoing;
-  const friendCounts = partitionedFriendships.counts;
+  const friendCounts: FriendsCounts = serverFriendCounts
+    ? {
+        ...partitionedFriendships.counts,
+        ...serverFriendCounts,
+        // Keep list-derived lengths accurate for currently loaded rows when server omits a field.
+        accepted: serverFriendCounts.accepted ?? partitionedFriendships.counts.accepted,
+        incoming: serverFriendCounts.incoming ?? partitionedFriendships.counts.incoming,
+        outgoing: serverFriendCounts.outgoing ?? partitionedFriendships.counts.outgoing,
+        guests: serverFriendCounts.guests ?? partitionedFriendships.counts.guests,
+      }
+    : partitionedFriendships.counts;
 
   const persistLocalData = useCallback((data: Parameters<typeof writeLocalData>[0]) =>
     writeLocalData(data, localDataOwnerRef.current), []);
@@ -379,6 +391,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         && data.incoming.some((item) => !prevIncomingIds.has(item.friendshipId));
 
       setFriendships(all);
+      setServerFriendCounts(data.counts);
       const mapped = friendshipsToSelectableFriends(data.accepted);
       setFriends(mapped);
       const snap = localDataSnapshotRef.current;
@@ -407,6 +420,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ...cached.grouped.outgoing,
           ];
           setFriendships(allCached);
+          setServerFriendCounts(cached.grouped.counts ?? null);
           setFriends(friendshipsToSelectableFriends(cached.grouped.accepted));
           setFriendsSyncMeta((prev) => ({
             ...prev,
@@ -474,6 +488,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reportEmail: '',
     });
     setFriendships([]);
+      setServerFriendCounts(null);
     setFriends([]);
     setSplitGroups([]);
     setSplits([]);
@@ -533,6 +548,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         incomeRupees: '', cashRupees: '', savingsRupees: '',
       });
       setFriendships([]);
+      setServerFriendCounts(null);
       setFriends([]);
       setSplitGroups([]);
       setSplits([]);
@@ -579,6 +595,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
     } else {
       setFriendships([]);
+      setServerFriendCounts(null);
       setFriends([]);
     }
 
@@ -812,12 +829,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!FRIENDS_CONFIG.FRIENDS_ENABLED) return;
-    const controller = new FriendsSyncController({
-      onSync: async (reason) => {
-        if (authPhase !== 'main') return;
-        await refreshFriendsInternal(reason);
+    const controller = new FriendsSyncController(
+      {
+        onSync: async (reason) => {
+          if (authPhase !== 'main') return;
+          await refreshFriendsInternal(reason);
+        },
       },
-    });
+      {
+        realtimeTransport: createFriendsStompTransport(),
+        baseIntervalMs: FRIENDS_CONFIG.POLL_INTERVAL_MS,
+        maxBackoffMs: FRIENDS_CONFIG.POLL_MAX_BACKOFF_MS,
+      },
+    );
     friendsSyncRef.current = controller;
 
     const appStateSub = RNAppState.addEventListener('change', (nextState) => {
@@ -1512,20 +1536,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!pendingActionTrackerRef.current.tryAcquire(friendshipId)) return;
         syncPendingActionState();
         try {
-          await friendsApi.deleteRelationship(friendshipId, localDataOwnerRef.current);
+          const target = friendshipsRef.current.find((item) => item.friendshipId === friendshipId);
+          if (target?.person.isGuest) {
+            await friendsApi.retireGuest(target.person.id, localDataOwnerRef.current);
+          } else {
+            await friendsApi.deleteRelationship(friendshipId, localDataOwnerRef.current);
+          }
           const refreshed = await refreshFriendsInternal('mutation');
           if (refreshed) {
             triggerSuccessHaptic();
-            showToast('success', 'Friend removed from your directory.');
+            showToast(
+              'success',
+              target?.person.isGuest
+                ? 'Guest removed from your directory.'
+                : 'Friend removed from your directory.',
+            );
           } else {
             triggerErrorHaptic();
-            showToast('error', 'Friend removed on server, but list refresh failed. Tap Retry to sync.');
+            showToast('error', 'Removed on server, but list refresh failed. Tap Retry to sync.');
           }
         } catch (err) {
           const normalized = normalizeFriendsError(err);
           triggerErrorHaptic();
           showToast('error', normalized.message);
-          if (normalized.kind === '404') {
+          if (normalized.kind === '404' || normalized.code === 'OUTSTANDING_SPLIT_OBLIGATIONS') {
             void refreshFriendsInternal('mutation');
           }
           throw normalized;
@@ -1572,7 +1606,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const normalizedPayload: UpdateGuestAvatarInput =
           typeof payload === 'string' ? { avatarId: payload } : payload;
         try {
-          await friendsApi.updateGuestAvatar(guestId, normalizedPayload, localDataOwnerRef.current);
+          await friendsApi.updateGuestAvatar(
+            guestId,
+            normalizedPayload,
+            localDataOwnerRef.current,
+            target?.friendshipId,
+          );
           triggerSuccessHaptic();
           showToast('success', 'Guest avatar updated.');
           await refreshFriendsInternal('mutation');

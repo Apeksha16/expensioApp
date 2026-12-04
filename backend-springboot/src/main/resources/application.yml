@@ -91,6 +91,14 @@ app:
       default-limit: 50
       max-limit: 100
     avatar-allowlist:
+      - oliver
+      - maya
+      - leo
+      - zara
+      - finn
+      - sam
+      - chloe
+      - kai
       - avatar_1
       - avatar_2
       - avatar_3

@@ -6,6 +6,7 @@ import com.expensio.backend.friends.domain.*;
 import com.expensio.backend.friends.dto.FriendshipDirection;
 import com.expensio.backend.friends.dto.FriendshipResponseDto;
 import com.expensio.backend.friends.dto.ParticipantSummaryDto;
+import com.expensio.backend.friends.dto.RemovalPreflightResponse;
 import com.expensio.backend.friends.exception.FriendApiException;
 import com.expensio.backend.friends.exception.FriendErrorCode;
 import com.expensio.backend.friends.policy.ObligationDecision;
@@ -17,12 +18,14 @@ import com.expensio.backend.outbox.OutboxEvent;
 import com.expensio.backend.outbox.OutboxEventRepository;
 import com.expensio.backend.profile.UserProfile;
 import com.expensio.backend.profile.UserProfileRepository;
+import com.expensio.backend.splits.service.SplitBalanceService;
 import com.expensio.backend.user.AccountStatus;
 import com.expensio.backend.user.User;
 import com.expensio.backend.user.UserRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,6 +52,7 @@ public class FriendsCommandService {
     private final FriendsProperties properties;
     private final ObjectMapper objectMapper;
     private final FriendsRateLimiter rateLimiter;
+    private final SplitBalanceService splitBalanceService;
 
     public FriendsCommandService(
             UserRepository userRepository,
@@ -62,7 +66,7 @@ public class FriendsCommandService {
             ObjectMapper objectMapper) {
         this(userRepository, userProfileRepository, participantRepository, friendshipRepository,
                 auditLogRepository, outboxEventRepository, splitObligationPolicy, properties,
-                objectMapper, new FriendsRateLimiter());
+                objectMapper, new FriendsRateLimiter(), (SplitBalanceService) null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -76,7 +80,26 @@ public class FriendsCommandService {
             SplitObligationPolicy splitObligationPolicy,
             FriendsProperties properties,
             ObjectMapper objectMapper,
-            FriendsRateLimiter rateLimiter) {
+            FriendsRateLimiter rateLimiter,
+            ObjectProvider<SplitBalanceService> splitBalanceServiceProvider) {
+        this(userRepository, userProfileRepository, participantRepository, friendshipRepository,
+                auditLogRepository, outboxEventRepository, splitObligationPolicy, properties,
+                objectMapper, rateLimiter,
+                splitBalanceServiceProvider != null ? splitBalanceServiceProvider.getIfAvailable() : null);
+    }
+
+    FriendsCommandService(
+            UserRepository userRepository,
+            UserProfileRepository userProfileRepository,
+            ParticipantRepository participantRepository,
+            FriendshipRepository friendshipRepository,
+            FriendAuditLogRepository auditLogRepository,
+            OutboxEventRepository outboxEventRepository,
+            SplitObligationPolicy splitObligationPolicy,
+            FriendsProperties properties,
+            ObjectMapper objectMapper,
+            FriendsRateLimiter rateLimiter,
+            SplitBalanceService splitBalanceService) {
         this.userRepository = userRepository;
         this.userProfileRepository = userProfileRepository;
         this.participantRepository = participantRepository;
@@ -87,6 +110,7 @@ public class FriendsCommandService {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.rateLimiter = rateLimiter;
+        this.splitBalanceService = splitBalanceService;
     }
 
     @Transactional
@@ -208,6 +232,48 @@ public class FriendsCommandService {
                 saved.getCreatedAt(),
                 saved.getAcceptedAt(),
                 buildUserSummary(requesterUser)
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public RemovalPreflightResponse removalPreflight(UUID callerId, UUID friendshipId) {
+        Friendship friendship = friendshipRepository.findById(friendshipId)
+                .orElseThrow(() -> new FriendApiException(FriendErrorCode.FRIENDSHIP_NOT_FOUND));
+
+        UUID requesterId = friendship.getRequesterId();
+        UUID addresseeId = friendship.getAddresseeId();
+        if (!requesterId.equals(callerId) && !addresseeId.equals(callerId)) {
+            throw new FriendApiException(FriendErrorCode.FRIENDSHIP_NOT_FOUND);
+        }
+
+        if (friendship.getStatus() == FriendshipStatus.PENDING) {
+            return RemovalPreflightResponse.allowed();
+        }
+
+        ObligationDecision decision = splitObligationPolicy.checkPair(requesterId, addresseeId);
+        if (decision == ObligationDecision.CLEAR) {
+            return RemovalPreflightResponse.allowed();
+        }
+
+        double unsettledMajor = 0;
+        String splitTitle = null;
+        if (splitBalanceService != null) {
+            SplitBalanceService.PairBalanceState state =
+                    splitBalanceService.computePairState(requesterId, addresseeId);
+            long outstandingMinor = Math.abs(state.netAminusB())
+                    + state.pendingAtoB()
+                    + state.pendingBtoA();
+            unsettledMajor = outstandingMinor / 100.0;
+            if (outstandingMinor > 0) {
+                splitTitle = "Outstanding split balances";
+            }
+        }
+
+        return RemovalPreflightResponse.blocked(
+                FriendErrorCode.OUTSTANDING_SPLIT_OBLIGATIONS.name(),
+                FriendErrorCode.OUTSTANDING_SPLIT_OBLIGATIONS.getDefaultMessage(),
+                unsettledMajor,
+                splitTitle
         );
     }
 

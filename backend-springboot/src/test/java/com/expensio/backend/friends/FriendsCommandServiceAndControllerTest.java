@@ -155,9 +155,9 @@ class FriendsCommandServiceAndControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"addresseeId\":\"" + USER_B + "\"}"))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.status").value("PENDING"))
-                .andExpect(jsonPath("$.direction").value("OUTGOING"))
-                .andExpect(jsonPath("$.participant.id").value(USER_B.toString()));
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.direction").value("OUTGOING"))
+                .andExpect(jsonPath("$.data.person.id").value(USER_B.toString()));
 
         UUID friendshipId = friendships.values().iterator().next().getId();
         assertThat(outboxEvents).hasSize(1);
@@ -188,15 +188,15 @@ class FriendsCommandServiceAndControllerTest {
         activeCaller.set(USER_B);
         mockMvc.perform(post("/api/v1/friends/" + friendshipId + "/accept"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("ACCEPTED"))
-                .andExpect(jsonPath("$.direction").value("NONE"));
+                .andExpect(jsonPath("$.data.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.data.direction").value("NONE"));
         assertThat(outboxEvents).hasSize(2);
         assertThat(outboxEvents.get(1).getEventType()).isEqualTo("FRIEND_REQUEST_ACCEPTED");
 
         // 6. Idempotent accept as addressee -> 200 no-op, no extra outbox event
         mockMvc.perform(post("/api/v1/friends/" + friendshipId + "/accept"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("ACCEPTED"));
+                .andExpect(jsonPath("$.data.status").value("ACCEPTED"));
         assertThat(outboxEvents).hasSize(2);
 
         // 7. Remove blocked when SplitObligationPolicy returns UNKNOWN (fail closed)
@@ -208,7 +208,7 @@ class FriendsCommandServiceAndControllerTest {
         policyDecision = ObligationDecision.CLEAR;
         activeCaller.set(USER_A);
         mockMvc.perform(delete("/api/v1/friends/" + friendshipId))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk());
 
         assertThat(friendships).isEmpty();
         assertThat(outboxEvents).hasSize(3);
@@ -243,7 +243,7 @@ class FriendsCommandServiceAndControllerTest {
         UUID f1 = friendships.values().iterator().next().getId();
 
         mockMvc.perform(delete("/api/v1/friends/" + f1))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk());
         assertThat(outboxEvents.get(outboxEvents.size() - 1).getEventType()).isEqualTo("FRIEND_REQUEST_CANCELLED");
 
         // Addressee B trying to accept cancelled request gets 409 REQUEST_NOT_PENDING
@@ -267,7 +267,7 @@ class FriendsCommandServiceAndControllerTest {
 
         activeCaller.set(USER_C);
         mockMvc.perform(delete("/api/v1/friends/" + f2))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk());
         assertThat(outboxEvents.get(outboxEvents.size() - 1).getEventType()).isEqualTo("FRIEND_REQUEST_DECLINED");
     }
 

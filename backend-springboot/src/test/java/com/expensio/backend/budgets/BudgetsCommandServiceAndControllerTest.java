@@ -164,8 +164,8 @@ class BudgetsCommandServiceAndControllerTest {
                                 {"name":"Food","categoryId":"food","iconId":"food","amountMinor":200000,"source":"INCOME","month":11,"year":2026}
                                 """))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.allocatedMinor").value(200000))
-                .andExpect(jsonPath("$.categoryId").value("food"));
+                .andExpect(jsonPath("$.data.allocatedMinor").value(200000))
+                .andExpect(jsonPath("$.data.categoryId").value("food"));
     }
 
     @Test
@@ -225,12 +225,12 @@ class BudgetsCommandServiceAndControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"Groceries\",\"source\":\"CASH\",\"amountMinor\":300000,\"carryForward\":true}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.name").value("Groceries"))
-                .andExpect(jsonPath("$.source").value("CASH"))
-                .andExpect(jsonPath("$.carryForward").value(true));
+                .andExpect(jsonPath("$.data.name").value("Groceries"))
+                .andExpect(jsonPath("$.data.source").value("CASH"))
+                .andExpect(jsonPath("$.data.carryForward").value(true));
 
         mockMvc.perform(delete("/api/v1/budgets/" + budgetId))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk());
 
         assertThat(budgets).isEmpty();
         assertThat(auditLogs).extracting(BudgetAuditLog::getAction)

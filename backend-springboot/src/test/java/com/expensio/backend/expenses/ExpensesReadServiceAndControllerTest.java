@@ -177,6 +177,21 @@ class ExpensesReadServiceAndControllerTest {
     }
 
     @Test
+    @DisplayName("A budget icon change does not change the expense icon")
+    void expenseIconStaysWhenBudgetIconChanges() throws Exception {
+        seedExpense(USER_A, "Dinner", 30_000L, PaymentMode.DEBIT_CARD, "food",
+                LocalDate.of(2026, 11, 15), false, Instant.parse("2026-11-15T19:00:00Z"));
+
+        budgets.get(0).setIconId("cafe");
+        budgets.get(0).setCategoryId("cafe");
+
+        mockMvc.perform(get("/v1/expenses").param("month", "2026-11"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].categoryId").value("food"))
+                .andExpect(jsonPath("$.items[0].iconId").value("food"));
+    }
+
+    @Test
     @DisplayName("GET /v1/expenses/{id}, /categories and /config enforce access and return metadata")
     void detailCategoriesAndConfig_WorkAsSpecified() throws Exception {
         Expense splitByBob = seedExpense(USER_B, "Cab", 40_000L, PaymentMode.CREDIT_CARD, "travel",

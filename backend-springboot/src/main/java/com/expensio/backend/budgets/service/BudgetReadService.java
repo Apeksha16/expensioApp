@@ -7,6 +7,7 @@ import com.expensio.backend.budgets.dto.*;
 import com.expensio.backend.budgets.exception.BudgetApiException;
 import com.expensio.backend.budgets.exception.BudgetErrorCode;
 import com.expensio.backend.budgets.policy.BudgetExpenseProvider;
+import com.expensio.backend.budgets.policy.BudgetPace;
 import com.expensio.backend.budgets.repository.BudgetRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,7 +33,20 @@ public class BudgetReadService {
             new BudgetCategoryDto("education", "Education", "education"),
             new BudgetCategoryDto("bills", "Bills", "bills"),
             new BudgetCategoryDto("rent", "Rent", "rent"),
-            new BudgetCategoryDto("personal_care", "Personal Care", "personal_care")
+            new BudgetCategoryDto("personal_care", "Personal Care", "personal_care"),
+            new BudgetCategoryDto("fitness", "Fitness", "fitness"),
+            new BudgetCategoryDto("pets", "Pets", "pets"),
+            new BudgetCategoryDto("gifts", "Gifts", "gifts"),
+            new BudgetCategoryDto("subscriptions", "Subscriptions", "subscriptions"),
+            new BudgetCategoryDto("cafe", "Cafe", "cafe"),
+            new BudgetCategoryDto("fuel", "Fuel", "fuel"),
+            new BudgetCategoryDto("kids", "Kids", "kids"),
+            new BudgetCategoryDto("insurance", "Insurance", "insurance"),
+            new BudgetCategoryDto("savings", "Savings", "savings"),
+            new BudgetCategoryDto("charity", "Charity", "charity"),
+            new BudgetCategoryDto("utilities", "Utilities", "utilities"),
+            new BudgetCategoryDto("phone", "Phone", "phone"),
+            new BudgetCategoryDto("clothing", "Clothing", "clothing")
     );
 
     private final BudgetRepository budgetRepository;
@@ -164,6 +178,13 @@ public class BudgetReadService {
             status = BudgetStatus.WITHIN_BUDGET;
         }
 
+        BudgetPace.Result pace = BudgetPace.compute(
+                allocated,
+                spentMinor,
+                YearMonth.of(b.getYear(), b.getMonth()),
+                BudgetPace.today(clock)
+        );
+
         return new BudgetItemDto(
                 b.getId(),
                 b.getName(),
@@ -183,8 +204,22 @@ public class BudgetReadService {
                 b.isCarryForward(),
                 b.getOriginalBudgetId(),
                 b.getCreatedAt(),
-                b.getUpdatedAt()
+                b.getUpdatedAt(),
+                pace.percentUsed(),
+                pace.daysLeft(),
+                pace.safeToSpendMinorPerDay(),
+                pace.projectedSpendMinor(),
+                pace.paceStatus()
         );
+    }
+
+    public List<AllocatedExpenseDto> listAllocated(UUID userId, UUID budgetId) {
+        Budget budget = budgetRepository.findById(budgetId)
+                .orElseThrow(() -> new BudgetApiException(BudgetErrorCode.BUDGET_NOT_FOUND));
+        if (budget.getUserId() == null || !budget.getUserId().equals(userId)) {
+            throw new BudgetApiException(BudgetErrorCode.BUDGET_NOT_FOUND);
+        }
+        return expenseProvider.listAllocatedExpenses(userId, budgetId);
     }
 
     public List<UnallocatedExpenseDto> listUnallocated(UUID userId, Integer monthParam, Integer yearParam, BudgetSource source) {

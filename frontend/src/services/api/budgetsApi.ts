@@ -1,7 +1,7 @@
-import type { BudgetDraft, BudgetItem, BudgetMetadata, BudgetSource, BudgetsMonth, UnallocatedExpense } from '../../types/budgets';
+import type { AllocatedExpense, BudgetDraft, BudgetItem, BudgetMetadata, BudgetSource, BudgetsMonth, UnallocatedExpense } from '../../types/budgets';
 import { apiClient } from './apiClient';
 import { normalizeBudgetsError } from './budgetsErrors';
-import { mapBudgetItem, mapBudgetsMonth, mapMetadata, mapUnallocated, toMinor } from './budgetsMappers';
+import { mapAllocated, mapBudgetItem, mapBudgetsMonth, mapMetadata, mapUnallocated, toMinor } from './budgetsMappers';
 
 const PREFIX = '/api/v1/budgets';
 
@@ -32,6 +32,15 @@ export const budgetsApi = {
     try {
       const response = await apiClient.get<unknown>(`${PREFIX}/metadata`, { requiresAuth: true, signal });
       return mapMetadata(unwrap(response));
+    } catch (error) {
+      throw normalizeBudgetsError(error);
+    }
+  },
+
+  async listAllocated(budgetId: string, signal?: AbortSignal): Promise<AllocatedExpense[]> {
+    try {
+      const response = await apiClient.get<unknown>(`${PREFIX}/${encodeURIComponent(budgetId)}/expenses`, { requiresAuth: true, signal });
+      return mapAllocated(unwrap(response));
     } catch (error) {
       throw normalizeBudgetsError(error);
     }

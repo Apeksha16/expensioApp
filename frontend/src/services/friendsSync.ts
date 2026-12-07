@@ -12,7 +12,10 @@ export interface FriendsRealtimeEvent {
 }
 
 export interface FriendsRealtimeTransport {
-  subscribe(onEvent: (event: FriendsRealtimeEvent) => void): () => void;
+  subscribe(
+    onEvent: (event: FriendsRealtimeEvent) => void,
+    onConnection?: (connected: boolean) => void,
+  ): () => void;
 }
 
 export interface FriendsSyncCallbacks {
@@ -22,7 +25,7 @@ export interface FriendsSyncCallbacks {
 /**
  * Pluggable synchronization layer for Friends:
  * - Refetch on focus, AppState foreground, pull-to-refresh, mutations, auth change.
- * - While Friends screen is visible: light polling (skipped when STOMP is connected).
+ * - While Friends screen is visible: light polling, paused only while the socket is actually open.
  * - STOMP invalidation (feature-flagged) coalesced into a single list GET.
  */
 export class FriendsSyncController {
@@ -163,16 +166,24 @@ export class FriendsSyncController {
     if (!FRIENDS_CONFIG.ENABLE_REALTIME || !this.realtimeTransport || this.unsubscribeRealtime) {
       return;
     }
-    this.unsubscribeRealtime = this.realtimeTransport.subscribe(() => {
-      this.clearRealtimeDebounce();
-      this.realtimeDebounceTimer = setTimeout(() => {
-        this.realtimeDebounceTimer = null;
-        void this.triggerSync('realtime');
-      }, this.realtimeDebounceMs);
-    });
-    this.realtimeConnected = true;
-    // Drop polling while realtime owns invalidation.
-    this.clearPollTimer();
+    this.unsubscribeRealtime = this.realtimeTransport.subscribe(
+      () => {
+        this.clearRealtimeDebounce();
+        this.realtimeDebounceTimer = setTimeout(() => {
+          this.realtimeDebounceTimer = null;
+          void this.triggerSync('realtime');
+        }, this.realtimeDebounceMs);
+      },
+      (connected) => {
+        this.realtimeConnected = connected;
+        if (!this.isVisible || !this.isAppActive) return;
+        if (connected) {
+          this.clearPollTimer();
+          return;
+        }
+        this.scheduleNextPoll();
+      },
+    );
   }
 
   private stopRealtime(): void {

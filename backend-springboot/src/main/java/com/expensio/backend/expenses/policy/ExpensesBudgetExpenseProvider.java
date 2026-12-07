@@ -2,6 +2,7 @@ package com.expensio.backend.expenses.policy;
 
 import com.expensio.backend.budgets.domain.Budget;
 import com.expensio.backend.budgets.domain.BudgetSource;
+import com.expensio.backend.budgets.dto.AllocatedExpenseDto;
 import com.expensio.backend.budgets.dto.UnallocatedExpenseDto;
 import com.expensio.backend.budgets.policy.BudgetExpenseProvider;
 import com.expensio.backend.budgets.repository.BudgetRepository;
@@ -70,14 +71,14 @@ public class ExpensesBudgetExpenseProvider implements BudgetExpenseProvider {
                 BudgetSource derivedSource = expensesProperties.resolveBudgetSource(e.getPaymentMode());
                 UUID budgetId = budgetIdByKey.get(new BudgetKey(e.getCategoryId().toLowerCase(Locale.ROOT), derivedSource));
                 if (budgetId != null) {
-                    long ownSpent = e.isSplit()
-                            ? (participant != null ? participant.getShareMinor() : 0L)
-                            : e.getAmountMinor();
+                    long share = participant != null && participant.getShareMinor() != null ? participant.getShareMinor() : 0L;
+                    long ownSpent = e.isSplit() ? share : (e.getAmountMinor() == null ? 0L : e.getAmountMinor());
                     spentByBudget.merge(budgetId, ownSpent, Long::sum);
                 }
             } else if (participant != null && participant.getAssignedBudgetId() != null
                     && validBudgetIds.contains(participant.getAssignedBudgetId())) {
-                spentByBudget.merge(participant.getAssignedBudgetId(), participant.getShareMinor(), Long::sum);
+                long assignedShare = participant.getShareMinor() == null ? 0L : participant.getShareMinor();
+                spentByBudget.merge(participant.getAssignedBudgetId(), assignedShare, Long::sum);
             }
         }
 
@@ -178,6 +179,62 @@ public class ExpensesBudgetExpenseProvider implements BudgetExpenseProvider {
                     e.getExpenseDate()
             ));
         }
+        return rows;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AllocatedExpenseDto> listAllocatedExpenses(UUID userId, UUID budgetId) {
+        Budget budget = budgetRepository.findById(budgetId).orElse(null);
+        if (budget == null || budget.getUserId() == null || !budget.getUserId().equals(userId)) {
+            return List.of();
+        }
+
+        YearMonth ym = YearMonth.of(budget.getYear(), budget.getMonth());
+        List<Expense> expenses = expenseRepository.findAllVisibleForMonth(userId, ym.atDay(1), ym.atEndOfMonth());
+        if (expenses.isEmpty()) {
+            return List.of();
+        }
+
+        String categoryId = budget.getCategoryId() == null ? "" : budget.getCategoryId().toLowerCase(Locale.ROOT);
+        BudgetKey key = new BudgetKey(categoryId, budget.getSource());
+        Map<UUID, ExpenseParticipant> userParticipants = loadUserParticipants(userId, expenses);
+        List<AllocatedExpenseDto> rows = new ArrayList<>();
+
+        for (Expense expense : expenses) {
+            ExpenseParticipant participant = userParticipants.get(expense.getId());
+            boolean creator = expense.getCreatorUserId().equals(userId);
+            long amount = 0L;
+            boolean matched = false;
+            BudgetSource source = budget.getSource();
+            if (creator) {
+                source = expensesProperties.resolveBudgetSource(expense.getPaymentMode());
+                String expenseCategory = expense.getCategoryId() == null ? "" : expense.getCategoryId().toLowerCase(Locale.ROOT);
+                if (key.equals(new BudgetKey(expenseCategory, source))) {
+                    long share = participant != null && participant.getShareMinor() != null ? participant.getShareMinor() : 0L;
+                    amount = expense.isSplit() ? share : (expense.getAmountMinor() == null ? 0L : expense.getAmountMinor());
+                    matched = true;
+                }
+            } else if (participant != null && budgetId.equals(participant.getAssignedBudgetId())) {
+                amount = participant.getShareMinor() == null ? 0L : participant.getShareMinor();
+                matched = true;
+            }
+            if (!matched || amount <= 0L) {
+                continue;
+            }
+            rows.add(new AllocatedExpenseDto(
+                    expense.getId(),
+                    expense.getName(),
+                    expense.getCategoryId(),
+                    amount,
+                    source,
+                    expense.getExpenseDate()
+            ));
+        }
+
+        rows.sort(Comparator
+                .comparing(AllocatedExpenseDto::expenseDate, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(row -> row.name() == null ? "" : row.name(), String.CASE_INSENSITIVE_ORDER));
         return rows;
     }
 

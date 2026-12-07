@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 
@@ -247,6 +248,146 @@ public class SplitPaymentService {
     }
 
     @Transactional
+    public SplitPaymentDto settleWithFriend(
+            UUID userId,
+            UUID friendId,
+            FriendSettleUpRequest request,
+            String idempotencyKey) {
+        rateLimiter.checkAndConsume("split_mutation", userId.toString(), properties.getMutationsPerMinute(), 60);
+
+        if (friendId == null || userId.equals(friendId)) {
+            throw new SplitApiException(SplitErrorCode.VALIDATION_ERROR, "Cannot record settlement with yourself");
+        }
+
+        boolean hasSharedHistory = balanceService.hasSharedHistory(userId, friendId);
+        SplitParticipantResolver.FriendAccess access = participantResolver
+                .resolveFriendAccess(userId, friendId, hasSharedHistory)
+                .orElseThrow(() -> new SplitApiException(SplitErrorCode.FRIEND_NOT_FOUND));
+        if (!access.canSettle()) {
+            throw new SplitApiException(SplitErrorCode.INVALID_SPLIT_PARTICIPANT, "Cannot settle up with a removed or blocked friend");
+        }
+
+        String normalizedKey = idempotencyKey != null && !idempotencyKey.isBlank() ? idempotencyKey.trim() : null;
+        String requestHash = normalizedKey != null
+                ? sha256(userId + "|" + friendId + "|" + request.amountMinor() + "|" + request.method() + "|" + request.groupId() + "|" + request.paymentDate() + "|" + request.note())
+                : null;
+
+        if (normalizedKey != null) {
+            Optional<SplitIdempotencyKey> existing = idempotencyKeyRepository.findByUserIdAndOperationAndIdempotencyKey(
+                    userId, "SETTLE_UP", normalizedKey);
+            if (existing.isPresent() && existing.get().getExpiresAt().isAfter(Instant.now(clock))) {
+                if (!existing.get().getRequestHash().equals(requestHash)) {
+                    throw new SplitApiException(SplitErrorCode.IDEMPOTENCY_CONFLICT);
+                }
+                SplitPayment p = paymentRepository.findById(existing.get().getResourceId())
+                        .orElseThrow(() -> new SplitApiException(SplitErrorCode.PAYMENT_NOT_FOUND));
+                return toDto(p);
+            }
+        }
+
+        SplitBalanceService.PairBalanceState state = balanceService.computePairState(userId, friendId);
+        long netMinor = state.netAminusB();
+        if (netMinor == 0L) {
+            throw new SplitApiException(SplitErrorCode.PAYMENT_EXCEEDS_DEBT, "Balance is already settled up");
+        }
+
+        boolean recordedByCreditor = netMinor > 0L;
+        UUID payerId = recordedByCreditor ? friendId : userId;
+        UUID payeeId = recordedByCreditor ? userId : friendId;
+        long maxAllowed = recordedByCreditor
+                ? netMinor - state.pendingBtoA()
+                : (-netMinor) - state.pendingAtoB();
+
+        if (request.amountMinor() > maxAllowed) {
+            throw new SplitApiException(
+                    SplitErrorCode.PAYMENT_EXCEEDS_DEBT,
+                    "Payment amount (" + request.amountMinor() + ") exceeds remaining balance (" + Math.max(0L, maxAllowed) + ")");
+        }
+
+        SplitPayment payment = new SplitPayment(
+                request.groupId(),
+                payerId,
+                payeeId,
+                request.amountMinor(),
+                properties.getDefaultCurrency(),
+                request.method(),
+                SplitPaymentStatus.CONFIRMED,
+                recordedByCreditor,
+                access.isGuest() && recordedByCreditor,
+                null,
+                null,
+                request.note(),
+                null
+        );
+        payment.setPaymentDate(request.paymentDate() != null ? request.paymentDate() : LocalDate.now(clock));
+        SplitPayment saved = paymentRepository.saveAndFlush(payment);
+
+        if (normalizedKey != null) {
+            idempotencyKeyRepository.save(new SplitIdempotencyKey(
+                    normalizedKey,
+                    userId,
+                    "SETTLE_UP",
+                    requestHash,
+                    saved.getId(),
+                    Instant.now(clock).plus(properties.getIdempotencyTtlHours(), ChronoUnit.HOURS)
+            ));
+        }
+
+        auditLogRepository.save(new SplitAuditLog(
+                "PAYMENT",
+                saved.getId(),
+                userId,
+                "SETTLEMENT_RECORDED",
+                "{\"amountMinor\":" + request.amountMinor() + ",\"friendId\":\"" + friendId + "\"}",
+                MDC.get("requestId")
+        ));
+        outboxEventRepository.save(new SplitOutboxEvent(
+                "PAYMENT",
+                saved.getId(),
+                "PAYMENT_CONFIRMED",
+                "{\"paymentId\":\"" + saved.getId() + "\",\"amountMinor\":" + request.amountMinor() + "}"
+        ));
+
+        return toDto(saved);
+    }
+
+    @Transactional
+    public SplitPaymentDto undoSettlement(UUID userId, UUID paymentId) {
+        rateLimiter.checkAndConsume("split_mutation", userId.toString(), properties.getMutationsPerMinute(), 60);
+        SplitPayment payment = paymentRepository.findById(paymentId)
+                .orElseThrow(() -> new SplitApiException(SplitErrorCode.PAYMENT_NOT_FOUND));
+        if (!payment.getPayeeParticipantId().equals(userId) && !payment.getPayerParticipantId().equals(userId)) {
+            throw new SplitApiException(SplitErrorCode.PAYMENT_ACCESS_DENIED);
+        }
+        if (payment.getStatus() != SplitPaymentStatus.CONFIRMED) {
+            throw new SplitApiException(SplitErrorCode.INVALID_PAYMENT_STATE, "Only confirmed settlements can be undone");
+        }
+        Instant now = Instant.now(clock);
+        if (payment.getCreatedAt() != null
+                && ChronoUnit.MINUTES.between(payment.getCreatedAt(), now) > properties.getSettlementUndoWindowMinutes()) {
+            throw new SplitApiException(SplitErrorCode.INVALID_PAYMENT_STATE, "Settlement undo window has expired");
+        }
+        payment.setStatus(SplitPaymentStatus.REVERSED);
+        SplitPayment saved = paymentRepository.saveAndFlush(payment);
+
+        auditLogRepository.save(new SplitAuditLog(
+                "PAYMENT",
+                saved.getId(),
+                userId,
+                "SETTLEMENT_UNDONE",
+                "{\"amountMinor\":" + saved.getAmountMinor() + "}",
+                MDC.get("requestId")
+        ));
+        outboxEventRepository.save(new SplitOutboxEvent(
+                "PAYMENT",
+                saved.getId(),
+                "PAYMENT_REVERSED",
+                "{\"paymentId\":\"" + saved.getId() + "\"}"
+        ));
+        return toDto(saved);
+    }
+
+    @Transactional
     public SplitPaymentDto forgiveDebt(UUID userId, ForgiveDebtRequest request) {
         rateLimiter.checkAndConsume("split_mutation", userId.toString(), properties.getMutationsPerMinute(), 60);
 
@@ -336,6 +477,7 @@ public class SplitPaymentService {
                 p.getReversesPaymentId(),
                 p.getProofRef(),
                 p.getNote(),
+                p.getPaymentDate(),
                 p.getExpiresAt(),
                 p.getCreatedAt()
         );

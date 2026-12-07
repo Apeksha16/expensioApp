@@ -1,6 +1,7 @@
 package com.expensio.backend.budgets.policy;
 
 import com.expensio.backend.budgets.domain.BudgetSource;
+import com.expensio.backend.budgets.dto.AllocatedExpenseDto;
 import com.expensio.backend.budgets.dto.UnallocatedExpenseDto;
 
 import java.util.List;
@@ -18,6 +19,10 @@ public interface BudgetExpenseProvider {
     long getUnallocatedSpentMinorBySource(UUID userId, int year, int month, BudgetSource source);
 
     default List<UnallocatedExpenseDto> listUnallocatedExpenses(UUID userId, int year, int month, BudgetSource source) {
+        return List.of();
+    }
+
+    default List<AllocatedExpenseDto> listAllocatedExpenses(UUID userId, UUID budgetId) {
         return List.of();
     }
 

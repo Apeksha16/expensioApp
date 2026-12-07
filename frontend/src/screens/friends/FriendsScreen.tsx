@@ -115,6 +115,8 @@ export function FriendsScreen() {
     setFriendsScreenVisible,
     clearNewIncomingAlert,
     refreshFriends,
+    splitBalances,
+    refreshSplitBalances,
     searchFriendCandidates,
     sendFriendRequest,
     acceptFriendRequest,
@@ -205,10 +207,11 @@ export function FriendsScreen() {
   useFocusEffect(
     useCallback(() => {
       setFriendsScreenVisible(true);
+      void refreshSplitBalances();
       return () => {
         setFriendsScreenVisible(false);
       };
-    }, [setFriendsScreenVisible]),
+    }, [refreshSplitBalances, setFriendsScreenVisible]),
   );
 
   useEffect(() => {
@@ -290,12 +293,21 @@ export function FriendsScreen() {
   const netAmounts = useMemo(() => {
     if (!FRIENDS_CONFIG.ENABLE_SPLIT_BALANCE_CHIPS) return new Map<string, number>();
     const map = new Map<string, number>();
+    if (splitBalances) {
+      splitBalances.people.forEach((p) => {
+        const netRupees = p.netMinor / 100;
+        if (netRupees !== 0 && Number.isFinite(netRupees)) {
+          map.set(p.participantId, netRupees);
+        }
+      });
+      return map;
+    }
     acceptedFriendships.forEach((item) => {
       const net = netWithFriend(splits, item.person.id);
       if (net !== 0) map.set(item.person.id, net);
     });
     return map;
-  }, [acceptedFriendships, splits]);
+  }, [acceptedFriendships, splitBalances, splits]);
 
   const filteredAccepted = useMemo(
     () => filterFriendshipsByQuery(acceptedFriendships, filterQuery),
@@ -921,7 +933,24 @@ export function FriendsScreen() {
         currentOwnerId={currentOwnerId}
         returnFocusRef={addButtonRef}
         onClose={() => setPersonSheetTarget(null)}
-        onViewSplits={navigateToSplits}
+        onViewSplits={() => {
+          const target = personSheetTarget;
+          const state = navigation.getState();
+          const nav = navigation as unknown as {
+            navigate: (name: string, params?: Record<string, unknown>) => void;
+          };
+          if (target && state?.routeNames?.includes('FriendDetail')) {
+            runAfterSheetDismiss(() =>
+              nav.navigate('FriendDetail', {
+                friendId: target.person.id,
+                displayName: target.person.displayName,
+                avatarId: target.person.avatarId,
+              }),
+            );
+            return;
+          }
+          navigateToSplits();
+        }}
         onEditAvatar={(target) => runAfterSheetDismiss(() => setGuestEditorTarget(target))}
         onRemove={(target) => runAfterSheetDismiss(() => void openConfirmSheet(target, 'remove'))}
       />

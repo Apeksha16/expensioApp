@@ -32,14 +32,15 @@ type Props = NativeStackScreenProps<SplitStackParamList, 'SplitHome'>;
 export function SplitHomeScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
-  const { friends, friendCounts, splitGroups, splits, prefetchFriends, addSplitGroup, updateSplitGroup, removeSplitGroup } = useApp();
+  const { friends, friendCounts, splitGroups, splits, splitBalances, refreshSplitBalances, prefetchFriends, addSplitGroup, updateSplitGroup, removeSplitGroup } = useApp();
 
   useFocusEffect(
     useCallback(() => {
       if (FRIENDS_CONFIG.FRIENDS_ENABLED) {
         prefetchFriends();
+        void refreshSplitBalances();
       }
-    }, [prefetchFriends]),
+    }, [prefetchFriends, refreshSplitBalances]),
   );
   const [groupEditorOpen, setGroupEditorOpen] = useState(false);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
@@ -47,10 +48,34 @@ export function SplitHomeScreen({ navigation }: Props) {
   const [selectedFriendIds, setSelectedFriendIds] = useState<string[]>([]);
   const [groupError, setGroupError] = useState('');
   const [savingGroup, setSavingGroup] = useState(false);
-  const balances = useMemo(
-    () => computeSplitBalances(splits, friends),
-    [splits, friends],
-  );
+  const balances = useMemo(() => {
+    const local = computeSplitBalances(splits, friends);
+    if (!splitBalances) {
+      return local;
+    }
+    const pending = splitBalances.people
+      .filter((p) => p.netMinor !== 0)
+      .map((p) => {
+        const words = p.displayName.trim().split(/\s+/).filter(Boolean);
+        const initials = words.length >= 2
+          ? `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase()
+          : (words[0]?.slice(0, 2) || 'FR').toUpperCase();
+        return {
+          friendId: p.participantId,
+          name: p.displayName,
+          initials,
+          color: colors.accentSoft,
+          amount: p.netMinor / 100,
+        };
+      })
+      .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+    return {
+      ...local,
+      youOwe: splitBalances.youOweMinor / 100,
+      youAreOwed: splitBalances.owedToYouMinor / 100,
+      pending,
+    };
+  }, [splitBalances, splits, friends]);
 
   const openGroupEditor = (groupId?: string) => {
     const group = splitGroups.find((item) => item.id === groupId);
@@ -157,6 +182,11 @@ export function SplitHomeScreen({ navigation }: Props) {
                       : `you owe ${formatINR(Math.abs(item.amount))}`
                   }
                   rightTone={item.amount > 0 ? 'owed' : 'owe'}
+                  onPress={
+                    FRIENDS_CONFIG.FRIENDS_ENABLED
+                      ? () => navigation.navigate('FriendDetail', { friendId: item.friendId, displayName: item.name })
+                      : undefined
+                  }
                 />
               ))}
             </View>

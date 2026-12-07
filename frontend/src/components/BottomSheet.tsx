@@ -5,16 +5,19 @@ import {
   BackHandler,
   Easing,
   findNodeHandle,
-  Keyboard,
   Modal,
   PanResponder,
-  Platform,
   Pressable,
   StyleSheet,
   useWindowDimensions,
   View,
   type ViewStyle,
 } from 'react-native';
+import {
+  KEYBOARD_BORDER_RADIUS,
+  KeyboardStickyView,
+  useKeyboardState,
+} from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radius, shadows, spacing } from '../theme';
 
@@ -30,6 +33,8 @@ interface BottomSheetProps {
 }
 
 const DISMISS_THRESHOLD = 90;
+/** How far the keypad's rounded top corners cut into the sheet. */
+const KEYBOARD_EDGE = Math.max(KEYBOARD_BORDER_RADIUS, 36);
 
 export function BottomSheet({
   visible,
@@ -45,27 +50,12 @@ export function BottomSheet({
   const { height: windowHeight } = useWindowDimensions();
   const [rendered, setRendered] = useState(visible);
   const [reduceMotion, setReduceMotion] = useState(false);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const keyboardHeight = useKeyboardState((state) => state.height);
 
   const translateY = useRef(new Animated.Value(windowHeight)).current;
   const overlayOpacity = useRef(new Animated.Value(0)).current;
   const sheetRef = useRef<React.ComponentRef<typeof View>>(null);
   const dismissingRef = useRef(false);
-
-  useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, (event) => {
-      setKeyboardHeight(event.endCoordinates?.height ?? 0);
-    });
-    const hideSub = Keyboard.addListener(hideEvent, () => {
-      setKeyboardHeight(0);
-    });
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -193,6 +183,7 @@ export function BottomSheet({
     ? Math.min(windowHeight * fixedHeightRatio, 640, availableHeight)
     : undefined;
   const resolvedMaxHeight = Math.min(windowHeight * maxHeightRatio, availableHeight);
+  const keyboardOpen = keyboardHeight > 0;
 
   return (
     <Modal
@@ -202,15 +193,7 @@ export function BottomSheet({
       onRequestClose={() => animateClose(true)}
       statusBarTranslucent
     >
-      <View
-        style={[
-          styles.keyboardWrap,
-          {
-            paddingTop: insets.top + spacing.sm,
-            paddingBottom: keyboardHeight,
-          },
-        ]}
-      >
+      <View style={[styles.keyboardWrap, { paddingTop: insets.top + spacing.sm }]}>
         <Animated.View
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
@@ -224,26 +207,41 @@ export function BottomSheet({
           />
         </Animated.View>
 
-        <Animated.View
-          ref={sheetRef}
-          accessibilityViewIsModal
-          accessibilityLabel={accessibilityLabel}
-          style={[
-            styles.sheet,
-            {
-              maxHeight: resolvedMaxHeight,
-              ...(resolvedFixedHeight ? { height: resolvedFixedHeight } : {}),
-              paddingBottom: keyboardHeight > 0 ? spacing.md : Math.max(insets.bottom, spacing.md),
-              transform: [{ translateY }],
-            },
-            contentStyle,
-          ]}
-        >
-          <View {...panResponder.panHandlers} style={styles.handleZone}>
-            <View style={styles.handle} />
-          </View>
-          {children}
-        </Animated.View>
+        {keyboardOpen ? (
+          <KeyboardStickyView
+            pointerEvents="none"
+            offset={{ closed: 0, opened: KEYBOARD_EDGE }}
+            style={styles.keyboardEdgeWrap}
+          >
+            <View style={styles.keyboardEdge} />
+          </KeyboardStickyView>
+        ) : null}
+
+        <KeyboardStickyView style={styles.stickySheet}>
+          <Animated.View
+            ref={sheetRef}
+            accessibilityViewIsModal
+            accessibilityLabel={accessibilityLabel}
+            style={[
+              styles.sheet,
+              {
+                maxHeight: resolvedMaxHeight,
+                ...(resolvedFixedHeight ? { height: resolvedFixedHeight } : {}),
+                ...(keyboardOpen && !resolvedFixedHeight ? { height: resolvedMaxHeight } : {}),
+                paddingBottom: keyboardOpen ? spacing.sm : Math.max(insets.bottom, spacing.md),
+                transform: [{ translateY }],
+              },
+              contentStyle,
+            ]}
+          >
+            <View {...panResponder.panHandlers} style={styles.handleZone}>
+              <View style={styles.handle} />
+            </View>
+            <View style={keyboardOpen ? styles.bodyOpen : styles.body}>
+              {children}
+            </View>
+          </Animated.View>
+        </KeyboardStickyView>
       </View>
     </Modal>
   );
@@ -253,6 +251,29 @@ const styles = StyleSheet.create({
   keyboardWrap: {
     flex: 1,
     justifyContent: 'flex-end',
+  },
+  stickySheet: {
+    zIndex: 1,
+    width: '100%',
+  },
+  keyboardEdgeWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 0,
+  },
+  keyboardEdge: {
+    height: KEYBOARD_EDGE,
+    backgroundColor: colors.background,
+  },
+  body: {
+    flexShrink: 1,
+    minHeight: 0,
+  },
+  bodyOpen: {
+    flex: 1,
+    minHeight: 0,
   },
   backdrop: {
     ...StyleSheet.absoluteFill,

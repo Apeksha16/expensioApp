@@ -56,6 +56,8 @@ public interface BudgetRepository extends JpaRepository<Budget, UUID> {
             @Param("excludeId") UUID excludeId
     );
 
+    List<Budget> findByYearAndMonth(int year, int month);
+
     List<Budget> findByYearAndMonthAndCarryForwardTrue(int year, int month);
 
     List<Budget> findByUserIdAndYearAndMonthAndCarryForwardTrue(UUID userId, int year, int month);

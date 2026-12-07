@@ -129,6 +129,19 @@ app:
       - bills
       - rent
       - personal_care
+      - fitness
+      - pets
+      - gifts
+      - subscriptions
+      - cafe
+      - fuel
+      - kids
+      - insurance
+      - savings
+      - charity
+      - utilities
+      - phone
+      - clothing
       - others
   expenses:
     min-amount-minor: 1

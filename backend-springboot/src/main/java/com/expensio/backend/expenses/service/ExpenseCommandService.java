@@ -1,7 +1,9 @@
 package com.expensio.backend.expenses.service;
 
 import com.expensio.backend.budgets.domain.Budget;
+import com.expensio.backend.budgets.policy.BudgetPace;
 import com.expensio.backend.budgets.realtime.BudgetMonthSignal;
+import com.expensio.backend.budgets.service.BudgetAlertService;
 import com.expensio.backend.budgets.repository.BudgetRepository;
 import com.expensio.backend.expenses.config.ExpensesProperties;
 import com.expensio.backend.expenses.domain.*;
@@ -44,10 +46,16 @@ public class ExpenseCommandService {
     private final FriendsRateLimiter rateLimiter;
     private final Clock clock;
     private BudgetMonthSignal budgetMonthSignal;
+    private BudgetAlertService budgetAlertService;
 
     @Autowired(required = false)
     public void setBudgetMonthSignal(BudgetMonthSignal budgetMonthSignal) {
         this.budgetMonthSignal = budgetMonthSignal;
+    }
+
+    @Autowired(required = false)
+    public void setBudgetAlertService(BudgetAlertService budgetAlertService) {
+        this.budgetAlertService = budgetAlertService;
     }
 
     private void signalBudgetMonth(UUID userId, LocalDate expenseDate) {
@@ -55,6 +63,40 @@ public class ExpenseCommandService {
             return;
         }
         budgetMonthSignal.monthChanged(userId, expenseDate.getMonthValue(), expenseDate.getYear());
+    }
+
+    private void evaluateBudgets(Collection<UUID> userIds, LocalDate... dates) {
+        if (budgetAlertService == null || userIds == null || userIds.isEmpty()) {
+            return;
+        }
+        for (UUID userId : userIds) {
+            for (LocalDate date : dates) {
+                signalBudgetMonth(userId, date);
+            }
+        }
+        budgetAlertService.onSpendChanged(userIds, dates);
+    }
+
+    private Set<UUID> affectedUsers(UUID actor, List<ExpenseParticipant> previous, List<ResolvedShare> next) {
+        Set<UUID> users = new LinkedHashSet<>();
+        if (actor != null) {
+            users.add(actor);
+        }
+        if (previous != null) {
+            for (ExpenseParticipant participant : previous) {
+                if (participant.getUserId() != null) {
+                    users.add(participant.getUserId());
+                }
+            }
+        }
+        if (next != null) {
+            for (ResolvedShare share : next) {
+                if (share.userId() != null) {
+                    users.add(share.userId());
+                }
+            }
+        }
+        return users;
     }
 
     public ExpenseCommandService(
@@ -183,7 +225,7 @@ public class ExpenseCommandService {
             ));
         }
 
-        signalBudgetMonth(userId, saved.getExpenseDate());
+        evaluateBudgets(affectedUsers(userId, savedParticipants, null), saved.getExpenseDate());
 
         String action = isSplit ? "SPLIT_EXPENSE_CREATED" : "EXPENSE_CREATED";
         auditLogRepository.save(new ExpenseAuditLog(
@@ -233,6 +275,8 @@ public class ExpenseCommandService {
 
         boolean wasSplit = expense.isSplit();
         boolean isSplit = !resolvedShares.isEmpty();
+        LocalDate previousDate = expense.getExpenseDate();
+        List<ExpenseParticipant> previousParticipants = participantRepository.findByExpenseId(expenseId);
 
         expense.setName(trimmedName);
         expense.setAmountMinor(amountMinor);
@@ -270,7 +314,7 @@ public class ExpenseCommandService {
                 MDC.get("requestId")
         ));
 
-        signalBudgetMonth(userId, saved.getExpenseDate());
+        evaluateBudgets(affectedUsers(userId, previousParticipants, resolvedShares), previousDate, saved.getExpenseDate());
 
         if (isSplit || wasSplit) {
             outboxEventRepository.save(new ExpenseOutboxEvent(
@@ -303,9 +347,10 @@ public class ExpenseCommandService {
             throw new ExpenseApiException(ExpenseErrorCode.EXPENSE_HAS_SETTLEMENTS);
         }
 
+        List<ExpenseParticipant> participants = participantRepository.findByExpenseId(expenseId);
         expense.setDeletedAt(Instant.now(clock));
         expenseRepository.saveAndFlush(expense);
-        signalBudgetMonth(userId, expense.getExpenseDate());
+        evaluateBudgets(affectedUsers(userId, participants, null), expense.getExpenseDate());
 
         auditLogRepository.save(new ExpenseAuditLog(
                 expense.getId(),
@@ -323,6 +368,31 @@ public class ExpenseCommandService {
                     "{\"expenseId\":\"" + expense.getId() + "\",\"creatorUserId\":\"" + userId + "\"}"
             ));
         }
+    }
+
+    @Transactional
+    public void restoreExpense(UUID userId, UUID expenseId) {
+        rateLimiter.checkAndConsume("expense_mutation", userId.toString(), properties.getMutationsPerMinute(), 60);
+
+        Expense expense = expenseRepository.findById(expenseId)
+                .orElseThrow(() -> new ExpenseApiException(ExpenseErrorCode.EXPENSE_NOT_FOUND));
+        if (!expense.getCreatorUserId().equals(userId)) {
+            throw new ExpenseApiException(ExpenseErrorCode.EXPENSE_NOT_OWNER);
+        }
+        if (!expense.isDeleted()) {
+            return;
+        }
+        List<ExpenseParticipant> participants = participantRepository.findByExpenseId(expenseId);
+        expense.setDeletedAt(null);
+        expenseRepository.saveAndFlush(expense);
+        evaluateBudgets(affectedUsers(userId, participants, null), expense.getExpenseDate());
+        auditLogRepository.save(new ExpenseAuditLog(
+                expense.getId(),
+                userId,
+                "EXPENSE_RESTORED",
+                "{\"split\":" + expense.isSplit() + "}",
+                MDC.get("requestId")
+        ));
     }
 
     protected String normalizeName(String rawName) {
@@ -346,7 +416,7 @@ public class ExpenseCommandService {
     }
 
     protected LocalDate validateDate(LocalDate expenseDate) {
-        LocalDate today = LocalDate.now(clock);
+        LocalDate today = BudgetPace.today(clock);
         LocalDate resolved = expenseDate != null ? expenseDate : today;
         if (resolved.isAfter(today)) {
             throw new ExpenseApiException(ExpenseErrorCode.FUTURE_DATE_NOT_ALLOWED);

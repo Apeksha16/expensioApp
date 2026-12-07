@@ -1,5 +1,7 @@
 import type {
+  AllocatedExpense,
   BudgetItem,
+  PaceStatus,
   BudgetMetadata,
   BudgetsMonth,
   SourceSummary,
@@ -68,6 +70,13 @@ function mapBudget(raw: unknown): BudgetItem | null {
     year: num(data.year),
     carryForward: data.carryForward === true,
     originalBudgetId: typeof data.originalBudgetId === 'string' ? data.originalBudgetId : null,
+    percentUsed: typeof data.percentUsed === 'number' ? data.percentUsed : null,
+    daysLeft: typeof data.daysLeft === 'number' ? data.daysLeft : null,
+    safeToSpend: typeof data.safeToSpendMinorPerDay === 'number' ? fromMinor(data.safeToSpendMinorPerDay) : null,
+    projectedSpend: typeof data.projectedSpendMinor === 'number' ? fromMinor(data.projectedSpendMinor) : null,
+    paceStatus: data.paceStatus === 'WARNING' || data.paceStatus === 'EXCEEDED' || data.paceStatus === 'ON_TRACK'
+      ? data.paceStatus as PaceStatus
+      : null,
   };
 }
 
@@ -128,6 +137,22 @@ export function mapMetadata(raw: unknown): BudgetMetadata {
     reservedCategories: Array.isArray(data.reservedCategories) ? data.reservedCategories.filter((id) => typeof id === 'string') : ['others'],
     defaultIconId: str(data.defaultIconId, 'others'),
   };
+}
+
+export function mapAllocated(raw: unknown): AllocatedExpense[] {
+  const list = Array.isArray(raw) ? raw : [];
+  return list.flatMap((item) => {
+    const data = rec(item);
+    if (!data || typeof data.expenseId !== 'string') return [];
+    return [{
+      expenseId: data.expenseId,
+      name: str(data.name, 'Expense'),
+      categoryId: str(data.categoryId),
+      amount: fromMinor(data.amountMinor),
+      source: data.source === 'CASH' ? 'CASH' as const : 'INCOME' as const,
+      expenseDate: typeof data.expenseDate === 'string' ? data.expenseDate : null,
+    }];
+  });
 }
 
 export function mapUnallocated(raw: unknown): UnallocatedExpense[] {

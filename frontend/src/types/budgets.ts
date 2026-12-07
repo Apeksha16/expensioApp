@@ -2,6 +2,8 @@ export type BudgetSource = 'INCOME' | 'CASH';
 
 export type BudgetStatus = 'WITHIN_BUDGET' | 'NEAR_LIMIT' | 'EXHAUSTED' | 'OVERSPENT';
 
+export type PaceStatus = 'ON_TRACK' | 'WARNING' | 'EXCEEDED';
+
 export interface BudgetItem {
   id: string;
   name: string;
@@ -20,6 +22,11 @@ export interface BudgetItem {
   year: number;
   carryForward: boolean;
   originalBudgetId: string | null;
+  percentUsed: number | null;
+  daysLeft: number | null;
+  safeToSpend: number | null;
+  projectedSpend: number | null;
+  paceStatus: PaceStatus | null;
 }
 
 export interface SourceSummary {
@@ -73,6 +80,15 @@ export interface BudgetMetadata {
   iconAllowlist: string[];
   reservedCategories: string[];
   defaultIconId: string;
+}
+
+export interface AllocatedExpense {
+  expenseId: string;
+  name: string;
+  categoryId: string;
+  amount: number;
+  source: BudgetSource;
+  expenseDate: string | null;
 }
 
 export interface UnallocatedExpense {

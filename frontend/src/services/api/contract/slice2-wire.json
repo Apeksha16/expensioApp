@@ -1,0 +1,79 @@
+{
+  "friendDetailKeys": [
+    "participantId",
+    "displayName",
+    "username",
+    "avatarId",
+    "isGuest",
+    "relationshipStatus",
+    "canSettle",
+    "netMinor",
+    "direction",
+    "currency",
+    "directNetMinor",
+    "pendingIncomingMinor",
+    "pendingOutgoingMinor",
+    "groupBreakdowns"
+  ],
+  "friendGroupBalanceKeys": [
+    "groupId",
+    "groupName",
+    "netMinor",
+    "direction"
+  ],
+  "friendHistoryPageKeys": [
+    "items",
+    "nextCursor",
+    "hasMore"
+  ],
+  "friendHistoryItemKeys": [
+    "id",
+    "itemType",
+    "title",
+    "totalMinor",
+    "currency",
+    "yourShareMinor",
+    "friendShareMinor",
+    "netImpactMinor",
+    "payerParticipantId",
+    "payerName",
+    "groupId",
+    "groupName",
+    "category",
+    "method",
+    "paymentStatus",
+    "note",
+    "occurredDate",
+    "occurredAt",
+    "canUndo"
+  ],
+  "splitPaymentKeys": [
+    "id",
+    "groupId",
+    "payerParticipantId",
+    "payerName",
+    "payeeParticipantId",
+    "payeeName",
+    "amountMinor",
+    "currency",
+    "method",
+    "status",
+    "recordedByCreditor",
+    "guestUnverified",
+    "reversesPaymentId",
+    "proofRef",
+    "note",
+    "paymentDate",
+    "expiresAt",
+    "createdAt"
+  ],
+  "directions": ["YOU_OWE", "THEY_OWE", "SETTLED"],
+  "historyItemTypes": ["EXPENSE", "SETTLEMENT"],
+  "paymentMethods": ["UPI", "CASH", "BANK_TRANSFER", "OTHER"],
+  "paths": {
+    "friendDetail": "/api/v1/splits/friends/{friendId}",
+    "friendHistory": "/api/v1/splits/friends/{friendId}/history",
+    "settleUp": "/api/v1/splits/friends/{friendId}/settle",
+    "undoSettlement": "/api/v1/splits/payments/{paymentId}/undo"
+  }
+}

@@ -117,6 +117,9 @@ class BudgetsReadServiceAndControllerTest {
         b1.setId(UUID.randomUUID());
         Budget b2 = new Budget(USER_ID, "Bills", "bills", "bills", 600_000L, "INR", BudgetSource.INCOME, 11, 2026, true, null);
         b2.setId(UUID.randomUUID());
+        Budget hidden = new Budget(UUID.fromString("22222222-2222-2222-2222-222222222222"), "Secret", "rent", "rent", 100L, "INR", BudgetSource.INCOME, 11, 2026, false, null);
+        hidden.setId(UUID.randomUUID());
+        storedBudgets.add(hidden);
         Budget b3 = new Budget(USER_ID, "Coffee", "coffee", "food", 200_000L, "INR", BudgetSource.CASH, 11, 2026, false, null);
         b3.setId(UUID.randomUUID());
         Budget b4 = new Budget(USER_ID, "Snacks", "snacks", "food", 100_000L, "INR", BudgetSource.CASH, 11, 2026, false, null);
@@ -166,7 +169,7 @@ class BudgetsReadServiceAndControllerTest {
 
         mockMvc.perform(get("/api/v1/budgets/metadata"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.categories", hasSize(11)))
+                .andExpect(jsonPath("$.data.categories", hasSize(24)))
                 .andExpect(jsonPath("$.data.reservedCategories[0]").value("others"))
                 .andExpect(jsonPath("$.data.defaultIconId").value("others"));
     }
@@ -175,7 +178,9 @@ class BudgetsReadServiceAndControllerTest {
         return (BudgetRepository) Proxy.newProxyInstance(
                 BudgetRepository.class.getClassLoader(), new Class<?>[]{BudgetRepository.class},
                 (proxy, method, args) -> switch (method.getName()) {
-                    case "findByUserIdAndYearAndMonthOrderByCreatedAtAscIdAsc" -> storedBudgets;
+                    case "findByUserIdAndYearAndMonthOrderByCreatedAtAscIdAsc" -> storedBudgets.stream()
+                            .filter(budget -> budget.getUserId().equals(args[0]))
+                            .toList();
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
     }

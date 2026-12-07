@@ -263,6 +263,12 @@ public class SplitBalanceService {
         return new PairBalanceState(net, pendingAtoB, pendingBtoA);
     }
 
+    @Transactional(readOnly = true)
+    public boolean hasSharedHistory(UUID a, UUID b) {
+        return !expenseRepository.findActiveBetween(a, b).isEmpty()
+                || !paymentRepository.findBetween(a, b).isEmpty();
+    }
+
     public record PairBalanceState(long netAminusB, long pendingAtoB, long pendingBtoA) {
         public boolean hasAnyObligationOrPending() {
             return netAminusB != 0L || pendingAtoB > 0L || pendingBtoA > 0L;

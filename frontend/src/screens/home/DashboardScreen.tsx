@@ -5,6 +5,7 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '../../components/Avatar';
+import { NotificationBell } from '../../components/NotificationBell';
 import { ScreenStatusBar } from '../../components/ScreenStatusBar';
 import { TransactionItem } from '../../components/TransactionItem';
 import { FRIENDS_CONFIG } from '../../config/friendsConfig';
@@ -69,6 +70,8 @@ export function DashboardScreen({ navigation }: Props) {
             <Text style={styles.greeting}>{getGreeting()}</Text>
             <Text style={styles.name} numberOfLines={1}>{firstName}<Text style={styles.wave}> 👋</Text></Text>
           </View>
+          <View style={styles.topActions}>
+          <NotificationBell onPress={() => navigation.navigate('Budgets', { screen: 'Notifications' })} />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Open profile"
@@ -83,6 +86,7 @@ export function DashboardScreen({ navigation }: Props) {
             />
             <View style={styles.avatarDot} />
           </Pressable>
+          </View>
         </View>
 
         <View style={styles.heroCard}>
@@ -128,11 +132,11 @@ export function DashboardScreen({ navigation }: Props) {
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Add income"
-              onPress={() => navigation.navigate('Add', { type: 'income' })}
+              accessibilityLabel="Open budgets"
+              onPress={() => navigation.navigate('Budgets')}
               style={({ pressed }) => [styles.secondaryAction, pressed && styles.pressed]}
             >
-              <Ionicons name="trending-up-outline" size={19} color={colors.white} />
+              <Ionicons name="pie-chart" size={19} color={colors.white} />
             </Pressable>
           </View>
           <View pointerEvents="none" style={styles.heroDecoration}>
@@ -241,6 +245,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   topbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
+  topActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   greetingCopy: { flex: 1, minWidth: 0, gap: 1 },
   greeting: { ...typography.captionMedium, color: colors.textSecondary },
   name: { ...typography.h2, color: colors.textPrimary },

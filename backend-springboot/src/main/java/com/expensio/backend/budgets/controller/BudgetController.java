@@ -64,6 +64,17 @@ public class BudgetController {
         ));
     }
 
+    @GetMapping("/{budgetId}/expenses")
+    public ResponseEntity<ApiResponse<List<AllocatedExpenseDto>>> listAllocated(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable("budgetId") UUID budgetId) {
+
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Allocated expenses retrieved successfully",
+                budgetReadService.listAllocated(principal.getUserId(), budgetId)
+        ));
+    }
+
     @GetMapping("/metadata")
     public ResponseEntity<ApiResponse<BudgetMetadataResponse>> getMetadata() {
         return ResponseEntity.ok(ApiResponse.ok(

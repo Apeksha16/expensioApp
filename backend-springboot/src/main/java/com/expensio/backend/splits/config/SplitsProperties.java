@@ -11,6 +11,7 @@ public class SplitsProperties {
     private int mutationsPerMinute = 30;
     private long idempotencyTtlHours = 24L;
     private long paymentRequestExpiryHours = 72L;
+    private long settlementUndoWindowMinutes = 1440L;
 
     public String getDefaultCurrency() { return defaultCurrency; }
     public void setDefaultCurrency(String defaultCurrency) { this.defaultCurrency = defaultCurrency; }
@@ -24,4 +25,6 @@ public class SplitsProperties {
     public void setIdempotencyTtlHours(long idempotencyTtlHours) { this.idempotencyTtlHours = idempotencyTtlHours; }
     public long getPaymentRequestExpiryHours() { return paymentRequestExpiryHours; }
     public void setPaymentRequestExpiryHours(long paymentRequestExpiryHours) { this.paymentRequestExpiryHours = paymentRequestExpiryHours; }
+    public long getSettlementUndoWindowMinutes() { return settlementUndoWindowMinutes; }
+    public void setSettlementUndoWindowMinutes(long settlementUndoWindowMinutes) { this.settlementUndoWindowMinutes = settlementUndoWindowMinutes; }
 }

@@ -1,15 +1,22 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated as RNAnimated,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
+  TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, type GestureType } from 'react-native-gesture-handler';
+import { useKeyboardState } from 'react-native-keyboard-controller';
 import Animated, {
   Easing,
   Extrapolation,
@@ -21,6 +28,7 @@ import Animated, {
   ReduceMotion,
   runOnJS,
   runOnUI,
+  useAnimatedReaction,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
@@ -29,26 +37,45 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { authColors, authSpacing, authType, fontFamilies } from '../../auth/tokens';
+import { Field } from '../../components/auth/Field';
+import { PrimaryButton as AuthPrimaryButton } from '../../components/auth/PrimaryButton';
 import { BottomSheet } from '../../components/BottomSheet';
 import { EmptyState } from '../../components/EmptyState';
 import { ShimmerBone, ShimmerGroup } from '../../components/Skeleton';
-import { InputField } from '../../components/InputField';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { AMOUNT_REEL_DURATION_MS, RollingCurrency } from '../../components/RollingCurrency';
 import { useApp } from '../../context/AppContext';
+import type { BudgetsStackParamList } from '../../navigation/BudgetsStack';
 import { budgetsApi } from '../../services/api/budgetsApi';
+import { NotificationBell } from '../../components/NotificationBell';
+import { refreshBudgetAlerts } from '../../services/budgetAlertRefresh';
 import { BudgetsApiError } from '../../services/api/budgetsErrors';
 import { subscribeBudgetMonths } from '../../services/budgetsRealtime';
 import { colors, radius, shadows, spacing, typography } from '../../theme';
 import type { BudgetDraft, BudgetItem, BudgetMetadata, BudgetSource, BudgetsMonth } from '../../types/budgets';
 import { formatINR, formatINRInput, parseINRInput } from '../../utils/format';
-import { budgetIconName } from './budgetIcons';
+import { BudgetIconChoice } from './BudgetIconChoice';
+import { BUDGET_ICON_IDS, budgetIconName } from './budgetIcons';
+import { budgetStatusLabel, paceLine } from './budgetPace';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const ICON_FADE = 28;
+const amountShift = LinearTransition.duration(220).easing(Easing.out(Easing.cubic)).reduceMotion(ReduceMotion.System);
+const amountErrorIn = FadeInDown.duration(220).reduceMotion(ReduceMotion.System);
+const amountErrorOut = FadeOut.duration(160).reduceMotion(ReduceMotion.System);
+const cursorIn = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
+const cursorOut = FadeOut.duration(140).reduceMotion(ReduceMotion.System);
+const digitIn = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
+const digitOut = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
 const shimmerIn = FadeIn.duration(220).reduceMotion(ReduceMotion.System);
 const shimmerOut = FadeOut.duration(200).reduceMotion(ReduceMotion.System);
 const pageIn = FadeInDown.duration(340).reduceMotion(ReduceMotion.System);
 const SCROLL_FADE = 36;
+const ACTION_WIDTH = 64;
+const ACTION_GAP = 8;
+const REVEAL_WIDTH = ACTION_WIDTH * 2 + ACTION_GAP;
+const swipeSpring = { damping: 24, stiffness: 280, mass: 0.55, reduceMotion: ReduceMotion.System };
 const pageShift = LinearTransition.duration(320).reduceMotion(ReduceMotion.System);
 
 function shiftMonth(month: number, year: number, delta: number) {
@@ -56,17 +83,94 @@ function shiftMonth(month: number, year: number, delta: number) {
   return { month: date.getMonth() + 1, year: date.getFullYear() };
 }
 
-function statusLabel(status: BudgetItem['status']) {
-  switch (status) {
-    case 'NEAR_LIMIT': return 'Near limit';
-    case 'EXHAUSTED': return 'Used up';
-    case 'OVERSPENT': return 'Overspent';
-    default: return 'On track';
-  }
-}
-
 function sourceLabel(source: BudgetSource) {
   return source === 'CASH' ? 'Cash' : 'Income';
+}
+
+function iconLabel(iconId: string) {
+  return iconId.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function BudgetAmountField({
+  value,
+  error,
+  onChangeValue,
+}: {
+  value: number;
+  error?: string;
+  onChangeValue: (value: number) => void;
+}) {
+  const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
+  const [focused, setFocused] = useState(false);
+  const cursorOpacity = useRef(new RNAnimated.Value(0)).current;
+  const display = value > 0 ? formatINRInput(String(value)) : '';
+
+  useEffect(() => {
+    if (!focused) {
+      cursorOpacity.setValue(0);
+      return;
+    }
+    cursorOpacity.setValue(1);
+    const animation = RNAnimated.loop(
+      RNAnimated.sequence([
+        RNAnimated.delay(450),
+        RNAnimated.timing(cursorOpacity, { toValue: 0, duration: 350, useNativeDriver: true }),
+        RNAnimated.timing(cursorOpacity, { toValue: 1, duration: 350, useNativeDriver: true }),
+      ]),
+    );
+    animation.start();
+    return () => animation.stop();
+  }, [cursorOpacity, focused]);
+
+  return (
+    <Animated.View layout={amountShift} style={styles.formField}>
+      <Text style={styles.formLabel}>Amount</Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Amount input field"
+        onPress={() => inputRef.current?.focus()}
+        style={styles.amountStage}
+      >
+        <Animated.View layout={amountShift} style={styles.amountCluster}>
+          <Text style={styles.amountCurrency}>₹</Text>
+          {(display || '0').split('').map((char, index) => (
+            <Animated.Text
+              key={`${index}-${char}`}
+              entering={digitIn}
+              exiting={digitOut}
+              style={[styles.amountFigure, display ? styles.amountFigureValue : styles.amountFigurePlaceholder]}
+            >
+              {char}
+            </Animated.Text>
+          ))}
+          {focused ? (
+            <Animated.View entering={cursorIn} exiting={cursorOut}>
+              <RNAnimated.View style={[styles.amountCursor, { opacity: cursorOpacity }]} />
+            </Animated.View>
+          ) : null}
+        </Animated.View>
+        <TextInput
+          ref={inputRef}
+          value={display}
+          onChangeText={(text) => onChangeValue(parseINRInput(text))}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          keyboardType="number-pad"
+          caretHidden
+          selectTextOnFocus={false}
+          autoCorrect={false}
+          spellCheck={false}
+          style={styles.amountHiddenInput}
+          textAlign="center"
+        />
+      </Pressable>
+      {error ? (
+        <Animated.Text entering={amountErrorIn} exiting={amountErrorOut} style={styles.amountError}>
+          {error}
+        </Animated.Text>
+      ) : null}
+    </Animated.View>
+  );
 }
 
 function adjustSource(summary: BudgetsMonth['incomeSummary'], allocatedDelta: number) {
@@ -99,6 +203,7 @@ function applyRemovedBudget(month: BudgetsMonth, item: BudgetItem): BudgetsMonth
 
 export function BudgetsScreen() {
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation<NativeStackNavigationProp<BudgetsStackParamList>>();
   const { showToast } = useApp();
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -110,6 +215,9 @@ export function BudgetsScreen() {
   const [error, setError] = useState('');
   const [editor, setEditor] = useState<BudgetItem | 'new' | null>(null);
   const [pendingDelete, setPendingDelete] = useState<BudgetItem | null>(null);
+  const openBudget = useCallback((item: BudgetItem) => {
+    navigation.navigate('BudgetDetail', { budgetId: item.id, month, year, budget: item });
+  }, [month, navigation, year]);
 
   const loadGenerationRef = useRef(0);
 
@@ -145,6 +253,10 @@ export function BudgetsScreen() {
 
   const loadRef = useRef(load);
   loadRef.current = load;
+  useFocusEffect(useCallback(() => {
+    void loadRef.current('silent');
+    refreshBudgetAlerts();
+  }, []));
   const suppressRealtimeRef = useRef(false);
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const writeGenerationRef = useRef(0);
@@ -202,6 +314,7 @@ export function BudgetsScreen() {
   const nextScale = useSharedValue(1);
 
   const enterDirectionRef = useRef<1 | -1 | 0>(0);
+  const openRowId = useSharedValue<string | null>(null);
 
   const applyMonth = useCallback((delta: number) => {
     const next = shiftMonth(monthRef.current, yearRef.current, delta);
@@ -209,6 +322,7 @@ export function BudgetsScreen() {
     yearRef.current = next.year;
     loadGenerationRef.current += 1;
     enterDirectionRef.current = delta > 0 ? 1 : -1;
+    openRowId.value = null;
     setLoading(true);
     setData(null);
     setError('');
@@ -310,9 +424,12 @@ export function BudgetsScreen() {
       <View style={styles.header}>
         <View style={styles.titleRow}>
           <Text style={styles.title}>Budgets</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Add budget" onPress={() => setEditor('new')} style={styles.addBtn}>
-            <Ionicons name="add" size={26} color={colors.textInverse} />
-          </Pressable>
+          <View style={styles.headerActions}>
+            <NotificationBell onPress={() => navigation.navigate('Notifications')} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Add budget" onPress={() => setEditor('new')} style={styles.addBtn}>
+              <Ionicons name="add" size={26} color={colors.textInverse} />
+            </Pressable>
+          </View>
         </View>
       </View>
 
@@ -366,7 +483,7 @@ export function BudgetsScreen() {
                   <Section title="Needs attention" icon="pin-outline" />
                   <View style={styles.featuredRow}>
                     {featured.map((item) => (
-                      <FeaturedCard key={item.id} item={item} onPress={() => setEditor(item)} />
+                      <FeaturedCard key={item.id} item={item} onPress={() => openBudget(item)} />
                     ))}
                   </View>
                 </>
@@ -380,7 +497,15 @@ export function BudgetsScreen() {
                   description="Add a budget for income or cash."
                 />
               ) : budgets.map((item) => (
-                <BudgetRow key={item.id} item={item} onPress={() => setEditor(item)} onDelete={() => setPendingDelete(item)} />
+                <BudgetRow
+                  key={item.id}
+                  item={item}
+                  monthGesture={monthGesture}
+                  openRowId={openRowId}
+                  onOpen={() => openBudget(item)}
+                  onEdit={() => setEditor(item)}
+                  onDelete={() => setPendingDelete(item)}
+                />
               ))}
             </Animated.View>
           )}
@@ -542,26 +667,165 @@ function FeaturedCard({ item, onPress }: { item: BudgetItem; onPress: () => void
   );
 }
 
-function BudgetRow({ item, onPress, onDelete }: { item: BudgetItem; onPress: () => void; onDelete: () => void }) {
+function BudgetRow({
+  item, onOpen, onEdit, onDelete, monthGesture, openRowId,
+}: {
+  item: BudgetItem;
+  onOpen: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+  monthGesture: GestureType;
+  openRowId: { value: string | null };
+}) {
   const preview = item.overspent > 0
     ? `Over by ${formatINR(item.overspent)}`
     : `${formatINR(item.remaining)} left`;
+  const drag = useSharedValue(0);
+  const start = useSharedValue(0);
+  const touchX = useSharedValue(0);
+  const touchY = useSharedValue(0);
+  const tracking = useSharedValue(false);
+  const [open, setOpen] = useState(false);
+
+  useAnimatedReaction(
+    () => openRowId.value,
+    (id) => {
+      if (id === item.id || drag.value === 0) return;
+      drag.value = withSpring(0, swipeSpring);
+      runOnJS(setOpen)(false);
+    },
+  );
+
+  const pan = useMemo(() => Gesture.Pan()
+    .manualActivation(true)
+    .onTouchesDown((event) => {
+      const touch = event.allTouches[0];
+      if (!touch) return;
+      touchX.value = touch.absoluteX;
+      touchY.value = touch.absoluteY;
+    })
+    .onTouchesMove((event, state) => {
+      const touch = event.allTouches[0];
+      if (!touch) return;
+      const dx = touch.absoluteX - touchX.value;
+      const dy = touch.absoluteY - touchY.value;
+      if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) {
+        state.fail();
+        return;
+      }
+      if (dx <= -12 || (dx >= 12 && drag.value < -8)) {
+        tracking.value = true;
+        state.activate();
+      } else if (dx >= 16) state.fail();
+    })
+    .onTouchesUp((_, state) => {
+      if (!tracking.value) state.fail();
+    })
+    .blocksExternalGesture(monthGesture)
+    .onStart(() => {
+      start.value = drag.value;
+      openRowId.value = item.id;
+    })
+    .onFinalize(() => {
+      tracking.value = false;
+    })
+    .onUpdate((event) => {
+      const next = start.value + event.translationX;
+      if (next >= 0) {
+        drag.value = 0;
+        return;
+      }
+      const limit = -REVEAL_WIDTH;
+      drag.value = next < limit ? limit + (next - limit) * 0.18 : next;
+    })
+    .onEnd((event) => {
+      const shouldOpen = drag.value < -REVEAL_WIDTH * 0.42 || event.velocityX < -650;
+      drag.value = withSpring(shouldOpen ? -REVEAL_WIDTH : 0, { ...swipeSpring, velocity: event.velocityX });
+      tracking.value = false;
+      if (shouldOpen) openRowId.value = item.id;
+      else if (openRowId.value === item.id) openRowId.value = null;
+      runOnJS(setOpen)(shouldOpen);
+    }), [drag, item.id, monthGesture, openRowId, start, touchX, touchY, tracking]);
+
+  const cardStyle = useAnimatedStyle(() => ({
+    marginRight: interpolate(drag.value, [-REVEAL_WIDTH, 0], [REVEAL_WIDTH + ACTION_GAP, 0], Extrapolation.CLAMP),
+  }));
+  const revealStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(drag.value, [-REVEAL_WIDTH, -24, 0], [1, 0.4, 0], Extrapolation.CLAMP),
+  }));
+
+  const close = () => {
+    drag.value = withSpring(0, swipeSpring);
+    if (openRowId.value === item.id) openRowId.value = null;
+    setOpen(false);
+  };
+
   return (
-    <Pressable accessibilityRole="button" onPress={onPress} onLongPress={onDelete} style={styles.row}>
-      <View style={styles.rowIcon}>
-        <Ionicons name={budgetIconName(item.iconId)} size={20} color={colors.accent} />
-        {(item.status === 'OVERSPENT' || item.status === 'NEAR_LIMIT') ? <View style={styles.dot} /> : null}
-      </View>
-      <View style={styles.rowBody}>
-        <Text style={styles.rowName} numberOfLines={1}>{item.name}</Text>
-        <Text style={styles.rowMeta} numberOfLines={1}>{sourceLabel(item.source)} · {preview}</Text>
-        <View style={styles.track}><View style={[styles.fill, { width: `${item.visualFillPercent}%` }, item.status === 'OVERSPENT' && styles.fillOver]} /></View>
-      </View>
-      <View style={styles.rowEnd}>
-        <Text style={styles.rowStatus}>{statusLabel(item.status)}</Text>
-        {item.carryForward ? <Ionicons name="repeat-outline" size={14} color={colors.accent} /> : null}
-      </View>
-    </Pressable>
+    <View style={styles.swipeWrap}>
+      <Animated.View pointerEvents={open ? 'auto' : 'none'} style={[styles.actionTray, revealStyle]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Edit ${item.name}`}
+          onPress={() => {
+            close();
+            onEdit();
+          }}
+          style={styles.editBtn}
+        >
+          <Ionicons name="pencil" size={18} color={colors.accentDark} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Delete ${item.name}`}
+          onPress={() => {
+            close();
+            onDelete();
+          }}
+          style={styles.deleteBtn}
+        >
+          <Ionicons name="trash" size={18} color={colors.white} />
+        </Pressable>
+      </Animated.View>
+      <GestureDetector gesture={pan}>
+        <Animated.View style={[styles.cardSlot, cardStyle]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityHint="Opens this budget"
+            onPress={() => {
+              if (open) close();
+              else onOpen();
+            }}
+            style={styles.row}
+          >
+            <View style={styles.rowIcon}>
+              <Ionicons name={budgetIconName(item.iconId)} size={20} color={colors.accent} />
+              {(item.status === 'OVERSPENT' || item.status === 'NEAR_LIMIT') ? <View style={styles.dot} /> : null}
+            </View>
+            <View style={styles.rowBody}>
+              <Text style={styles.rowName} numberOfLines={1}>{item.name}</Text>
+              <Text style={styles.rowMeta} numberOfLines={1}>{sourceLabel(item.source)} · {preview}</Text>
+              {paceLine(item) ? (
+                <Text
+                  style={[
+                    styles.rowPace,
+                    item.paceStatus === 'WARNING' && styles.rowPaceWarn,
+                    item.paceStatus === 'EXCEEDED' && styles.rowPaceOver,
+                  ]}
+                  numberOfLines={2}
+                >
+                  {paceLine(item)}
+                </Text>
+              ) : null}
+              <View style={styles.track}><View style={[styles.fill, { width: `${item.visualFillPercent}%` }, item.status === 'OVERSPENT' && styles.fillOver]} /></View>
+            </View>
+            <View style={styles.rowEnd}>
+              <Text style={styles.rowStatus}>{budgetStatusLabel(item)}</Text>
+              {item.carryForward ? <Ionicons name="repeat-outline" size={14} color={colors.accent} /> : null}
+            </View>
+          </Pressable>
+        </Animated.View>
+      </GestureDetector>
+    </View>
   );
 }
 
@@ -595,26 +859,54 @@ function BudgetEditorSheet({
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const takenIconIds = useMemo(() => {
+    const taken = new Set<string>();
+    for (const item of data?.budgets ?? []) {
+      if (budget && item.id === budget.id) continue;
+      if (item.iconId) taken.add(item.iconId);
+      if (item.categoryId) taken.add(item.categoryId);
+    }
+    return taken;
+  }, [budget, data]);
+
   useEffect(() => {
     if (!visible) return;
+    const taken = new Set<string>();
+    for (const item of data?.budgets ?? []) {
+      if (budget && item.id === budget.id) continue;
+      if (item.iconId) taken.add(item.iconId);
+      if (item.categoryId) taken.add(item.categoryId);
+    }
+    const freeIcon = BUDGET_ICON_IDS.find((id) => id !== 'others' && !taken.has(id)) ?? 'food';
     setName(budget?.name ?? '');
-    setCategoryId(budget?.categoryId ?? metadata?.categories[0]?.id ?? 'food');
-    setIconId(budget?.iconId ?? metadata?.categories[0]?.iconId ?? 'food');
+    setCategoryId(budget?.categoryId ?? freeIcon);
+    setIconId(budget?.iconId ?? freeIcon);
     setAmountText(budget ? formatINRInput(String(Math.round(budget.allocated))) : '');
     setSource(budget?.source ?? 'INCOME');
     setCarryForward(budget?.carryForward ?? false);
     setError('');
-  }, [visible, budget, metadata]);
+    // Form opens against the month already on screen. Later refreshes must not wipe edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, budget]);
 
   const amount = parseINRInput(amountText);
   const available = availableFor(data, source, budget);
   const summary = source === 'CASH' ? data?.cashSummary : data?.incomeSummary;
-  const blocked = !summary?.configured || available < 0 || amount <= 0 || amount > Math.max(0, available) || name.trim().length === 0 || name.trim().toLowerCase() === 'others';
+  const cleanName = name.trim().replace(/\s+/g, ' ');
+  const icons = BUDGET_ICON_IDS.filter((id) => id !== 'others' && (!takenIconIds.has(id) || id === budget?.iconId));
+  const iconUnavailable = budget == null && icons.length === 0;
+  const blocked = !summary?.configured || available < 0 || amount <= 0 || amount > Math.max(0, available) || cleanName.length === 0 || cleanName.toLowerCase() === 'others' || iconUnavailable || (takenIconIds.has(iconId) && iconId !== budget?.iconId);
+  const unchanged = budget != null && cleanName === budget.name.trim().replace(/\s+/g, ' ')
+    && amount === Math.round(budget.allocated)
+    && categoryId === budget.categoryId
+    && iconId === budget.iconId
+    && source === budget.source
+    && carryForward === budget.carryForward;
 
   const save = async () => {
-    if (saving || blocked) return;
+    if (saving || blocked || unchanged) return;
     const draft: BudgetDraft = {
-      name: name.trim().replace(/\s+/g, ' '),
+      name: cleanName,
       categoryId,
       iconId,
       amount,
@@ -639,84 +931,138 @@ function BudgetEditorSheet({
     }
   };
 
-  const icons = metadata?.iconAllowlist?.length ? metadata.iconAllowlist : ['food', 'groceries', 'shopping', 'travel', 'transport', 'entertainment', 'healthcare', 'education', 'bills', 'rent', 'personal_care'];
-
-  const availableLabel = available < 0 ? formatINR(0) : formatINR(Math.max(0, available));
+  const { height: windowHeight } = useWindowDimensions();
+  const keyboardOpen = useKeyboardState((state) => state.isVisible);
+  const iconScrollX = useSharedValue(0);
+  const iconViewW = useSharedValue(0);
+  const iconContentW = useSharedValue(0);
+  const onIconScroll = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      iconScrollX.value = event.contentOffset.x;
+    },
+  });
+  const iconFadeLeft = useAnimatedStyle(() => {
+    const overflow = iconContentW.value - iconViewW.value;
+    return {
+      opacity: overflow > 8 ? interpolate(iconScrollX.value, [0, 20], [0, 1], Extrapolation.CLAMP) : 0,
+    };
+  });
+  const iconFadeRight = useAnimatedStyle(() => {
+    const overflow = iconContentW.value - iconViewW.value;
+    const remain = overflow - iconScrollX.value;
+    return {
+      opacity: overflow > 8 ? interpolate(remain, [0, 20], [0, 1], Extrapolation.CLAMP) : 0,
+    };
+  });
+  const pool = Math.max(0, available);
+  const availableLabel = formatINR(pool);
+  const amountError = amount > pool && amount > 0 ? `Only ${availableLabel} is available.` : undefined;
+  const nameError = name.trim().toLowerCase() === 'others' ? 'Others is reserved.' : undefined;
 
   return (
     <BottomSheet visible={visible} onClose={saving ? () => {} : onClose} accessibilityLabel="Budget form">
-      <View style={styles.sheet}>
-        <View style={styles.sheetHeader}>
-          <Text style={styles.sheetTitle}>{budget ? 'Edit budget' : 'Add budget'}</Text>
-          <Text style={styles.sheetSubtitle}>{MONTHS[month - 1]} {year}</Text>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        style={keyboardOpen ? styles.sheetScrollOpen : { maxHeight: windowHeight * 0.75 }}
+        contentContainerStyle={styles.sheet}
+      >
+        <View style={styles.formTop}>
+          <View style={styles.formTitleBlock}>
+            <Text style={styles.formTitle}>{budget ? 'Edit budget' : 'Add budget'}</Text>
+            <View style={styles.monthPill}>
+              <Ionicons name="calendar-outline" size={14} color={colors.accent} />
+              <Text style={styles.monthPillText}>{MONTHS[month - 1]} {year}</Text>
+            </View>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+            disabled={saving}
+            onPress={onClose}
+            style={styles.closeBtn}
+          >
+            <Ionicons name="close" size={20} color={colors.surprise} />
+          </Pressable>
         </View>
 
-        <View style={styles.availableCard}>
-          <Text style={styles.availableLabel}>Available in {sourceLabel(source)}</Text>
-          <Text style={styles.availableValue}>{availableLabel}</Text>
-        </View>
-
-        <InputField label="Name" value={name} onChangeText={setName} maxLength={100} placeholder="Food" />
-
-        <View style={styles.sheetSection}>
-          <Text style={styles.sheetLabel}>Money source</Text>
-          <View style={styles.sourceRow}>
-            {(['INCOME', 'CASH'] as BudgetSource[]).map((item) => {
-              const selected = source === item;
-              return (
-                <Pressable
-                  key={item}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  onPress={() => setSource(item)}
-                  style={[styles.sourceOption, selected && styles.sourceOptionOn]}
-                >
-                  <Text style={[styles.sourceText, selected && styles.sourceTextOn]}>{sourceLabel(item)}</Text>
-                </Pressable>
-              );
-            })}
+        <View style={styles.form}>
+          <BudgetAmountField
+            value={amount}
+            error={amountError}
+            onChangeValue={(next) => setAmountText(next > 0 ? formatINRInput(String(next)) : '')}
+          />
+          <Field
+            label="Budget name"
+            value={name}
+            onChangeText={setName}
+            maxLength={100}
+            placeholder="e.g. Food"
+            autoCorrect={false}
+            autoCapitalize="words"
+            error={nameError}
+          />
+          <View style={styles.formField}>
+            <Text style={styles.formLabel}>Category icon</Text>
+          <View style={styles.iconScroller}>
+            <Animated.ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              onScroll={onIconScroll}
+              scrollEventThrottle={16}
+              onLayout={(event) => { iconViewW.value = event.nativeEvent.layout.width; }}
+              onContentSizeChange={(width) => { iconContentW.value = width; }}
+              contentContainerStyle={styles.iconRow}
+            >
+              {icons.filter((id) => id !== 'others').map((id) => (
+                <BudgetIconChoice
+                  key={id}
+                  id={id}
+                  label={iconLabel(id)}
+                  selected={iconId === id}
+                  onPress={() => { setIconId(id); setCategoryId(id); }}
+                />
+              ))}
+            </Animated.ScrollView>
+            <Animated.View pointerEvents="none" style={[styles.iconFade, styles.iconFadeLeft, iconFadeLeft]}>
+              <LinearGradient colors={[colors.background, colors.backgroundTransparent]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.iconFadeFill} />
+            </Animated.View>
+            <Animated.View pointerEvents="none" style={[styles.iconFade, styles.iconFadeRight, iconFadeRight]}>
+              <LinearGradient colors={[colors.backgroundTransparent, colors.background]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.iconFadeFill} />
+            </Animated.View>
+          </View>
+          {icons.length === 0 ? <Text style={styles.warn}>Every category icon is already used this month.</Text> : null}
+          </View>
+          <View style={styles.formField}>
+            <Text style={styles.formLabel}>Every month</Text>
+            <View style={[styles.repeatCard, carryForward && styles.repeatCardOn]}>
+            <View style={styles.repeatIcon}>
+              <Ionicons name="infinite" size={22} color={colors.surprise} />
+            </View>
+            <Text style={styles.repeatBody}>Keep this same budget going every month</Text>
+            <Switch
+              accessibilityLabel="Every month"
+              value={carryForward}
+              onValueChange={setCarryForward}
+              trackColor={{ false: colors.border, true: colors.accent }}
+              thumbColor={colors.white}
+              ios_backgroundColor={colors.border}
+            />
+          </View>
           </View>
         </View>
 
-        <InputField label="Amount" value={amountText} onChangeText={(value) => setAmountText(formatINRInput(value))} keyboardType="number-pad" placeholder="0" />
-
-        <View style={styles.sheetSection}>
-          <Text style={styles.sheetLabel}>Icon</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.iconRow}>
-            {icons.filter((id) => id !== 'others').map((id) => {
-              const selected = iconId === id;
-              return (
-                <Pressable
-                  key={id}
-                  accessibilityRole="button"
-                  accessibilityLabel={id.replace(/_/g, ' ')}
-                  accessibilityState={{ selected }}
-                  onPress={() => { setIconId(id); setCategoryId(id); }}
-                  style={[styles.iconPick, selected && styles.iconPickOn]}
-                >
-                  <Ionicons name={budgetIconName(id)} size={22} color={selected ? colors.textInverse : colors.accent} />
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        <Pressable
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: carryForward }}
-          onPress={() => setCarryForward((value) => !value)}
-          style={[styles.carry, carryForward && styles.carryOn]}
-        >
-          <Ionicons name={carryForward ? 'checkbox' : 'square-outline'} size={22} color={carryForward ? colors.accent : colors.textSecondary} />
-          <Text style={styles.carryText}>Carry the same budget into next month</Text>
-        </Pressable>
-
+        {!summary?.configured ? <Text style={styles.warn}>This source is not available for {MONTHS[month - 1]}.</Text> : null}
         {available < 0 ? <Text style={styles.warn}>Nothing is free to allocate until expenses are assigned or other budgets are reduced.</Text> : null}
-        {amount > Math.max(0, available) && amount > 0 ? <Text style={styles.warn}>Only {availableLabel} is available.</Text> : null}
         {error ? <Text style={styles.warn}>{error}</Text> : null}
 
-        <PrimaryButton title={budget ? 'Save changes' : 'Save budget'} loading={saving} disabled={blocked || saving} onPress={() => void save()} />
-      </View>
+        <AuthPrimaryButton
+          title={budget ? 'Save changes' : 'Save budget'}
+          loading={saving}
+          disabled={blocked || saving || unchanged}
+          onPress={() => void save()}
+        />
+      </ScrollView>
     </BottomSheet>
   );
 }
@@ -776,6 +1122,10 @@ const styles = StyleSheet.create({
   scrollFadeTop: { top: 0 },
   scrollFadeBottom: { bottom: 0 },
   scrollFadeFill: { flex: 1 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  bellBtn: { width: 48, height: 48, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accentSoft },
+  badge: { position: 'absolute', top: 6, right: 4, minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 3, backgroundColor: colors.expense, alignItems: 'center', justifyContent: 'center' },
+  badgeText: { ...typography.microTag, color: colors.white, fontSize: 9, lineHeight: 12 },
   addBtn: { width: 48, height: 48, borderRadius: radius.full, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', ...shadows.button },
   content: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: spacing.md },
   skeleton: { gap: spacing.md },
@@ -803,11 +1153,19 @@ const styles = StyleSheet.create({
   percentBadgeOver: { backgroundColor: colors.accentDark },
   percentText: { ...typography.micro, color: colors.accentDark },
   percentTextOver: { color: colors.textInverse },
+  swipeWrap: { position: 'relative' },
+  cardSlot: { zIndex: 1 },
+  actionTray: { position: 'absolute', right: 0, top: 0, bottom: 0, width: REVEAL_WIDTH, flexDirection: 'row', alignItems: 'stretch', gap: ACTION_GAP },
+  editBtn: { width: ACTION_WIDTH, borderRadius: ACTION_WIDTH / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accentSoft },
+  deleteBtn: { width: ACTION_WIDTH, borderRadius: ACTION_WIDTH / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.expense },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, backgroundColor: colors.surface, borderRadius: radius.xxl, padding: spacing.md },
   rowIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
   rowBody: { flex: 1, gap: 2 },
   rowName: { ...typography.rowTitle, color: colors.textPrimary },
   rowMeta: { ...typography.caption, color: colors.textSecondary },
+  rowPace: { ...typography.micro, color: colors.accentDark },
+  rowPaceWarn: { color: colors.warning },
+  rowPaceOver: { color: colors.expense },
   rowEnd: { alignItems: 'flex-end', gap: 4 },
   rowStatus: { ...typography.micro, color: colors.accentDark },
   track: { height: 4, borderRadius: 2, backgroundColor: colors.borderLight, marginTop: 4, overflow: 'hidden' },
@@ -815,26 +1173,39 @@ const styles = StyleSheet.create({
   fillOver: { backgroundColor: colors.expense },
   error: { ...typography.caption, color: colors.expense },
   warn: { ...typography.caption, color: colors.expense },
-  sheet: { gap: spacing.lg },
+  sheet: { gap: spacing.lg, paddingBottom: spacing.sm },
+  sheetScrollOpen: { flex: 1 },
   sheetHeader: { gap: spacing.xxs },
   sheetTitle: { ...typography.h2, color: colors.accentDark },
   sheetSubtitle: { ...typography.body, color: colors.textSecondary },
-  sheetSection: { gap: spacing.sm },
-  sheetLabel: { ...typography.captionMedium, color: colors.textSecondary },
-  availableCard: { backgroundColor: colors.accentSoft, borderRadius: radius.xl, paddingHorizontal: spacing.md, paddingVertical: spacing.md, gap: spacing.xxs },
-  availableLabel: { ...typography.caption, color: colors.textSecondary },
-  availableValue: { ...typography.h3, color: colors.accentDark },
-  sourceRow: { flexDirection: 'row', gap: spacing.sm },
-  sourceOption: { flex: 1, minHeight: 48, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  sourceOptionOn: { backgroundColor: colors.accent, borderColor: colors.accent },
-  sourceText: { ...typography.bodySemibold, color: colors.textPrimary },
-  sourceTextOn: { color: colors.textInverse },
+  formTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md },
+  formTitleBlock: { flex: 1, gap: spacing.sm },
+  formTitle: { ...typography.h1, color: colors.accentDark },
+  monthPill: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: spacing.sm, paddingVertical: 6, borderRadius: radius.full, backgroundColor: colors.accentSoft },
+  monthPillText: { ...typography.captionMedium, color: colors.accentDark },
+  closeBtn: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.accentDark, alignItems: 'center', justifyContent: 'center' },
+  form: { gap: authSpacing.fieldGap },
+  formField: { gap: authSpacing.xxs },
+  formLabel: { ...authType.label, color: authColors.deepGreen, fontFamily: fontFamilies.bold },
+  amountStage: { position: 'relative', minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  amountCluster: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, minHeight: 44 },
+  amountCurrency: { fontSize: 36, lineHeight: 44, letterSpacing: -1, fontFamily: fontFamilies.extrabold, color: authColors.deepGreen },
+  amountFigure: { fontSize: 36, lineHeight: 44, letterSpacing: -1, fontFamily: fontFamilies.extrabold },
+  amountFigureValue: { color: authColors.deepGreen },
+  amountFigurePlaceholder: { color: '#B7B2A6' },
+  amountCursor: { width: 2.5, height: 30, borderRadius: 1, backgroundColor: authColors.deepGreen, marginLeft: 2 },
+  amountHiddenInput: { ...StyleSheet.absoluteFill, color: 'transparent', fontSize: 36, fontFamily: fontFamilies.extrabold, paddingVertical: 0, textAlign: 'center' },
+  amountError: { ...authType.caption, color: authColors.error },
+  iconScroller: { position: 'relative' },
+  iconRow: { gap: 12, paddingRight: spacing.sm, paddingVertical: spacing.xxs },
+  iconFade: { position: 'absolute', top: 0, bottom: 0, width: ICON_FADE, zIndex: 2 },
+  iconFadeLeft: { left: 0 },
+  iconFadeRight: { right: 0 },
+  iconFadeFill: { flex: 1 },
+  repeatCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, backgroundColor: colors.surface, borderRadius: radius.xxl, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
+  repeatCardOn: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+  repeatIcon: { width: 48, height: 48, borderRadius: radius.lg, backgroundColor: colors.accentDark, alignItems: 'center', justifyContent: 'center' },
+  repeatBody: { ...authType.caption, color: authColors.textSecondary, flex: 1 },
   choiceRow: { flexDirection: 'row', gap: spacing.sm },
-  iconRow: { gap: spacing.sm, paddingRight: spacing.lg },
-  iconPick: { width: 48, height: 48, borderRadius: 16, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
-  iconPickOn: { backgroundColor: colors.accent },
-  carry: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.md, borderRadius: radius.xl, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  carryOn: { backgroundColor: colors.accentSoft, borderColor: colors.accentMuted },
-  carryText: { ...typography.body, color: colors.textPrimary, flex: 1 },
   flex: { flex: 1 },
 });

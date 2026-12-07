@@ -1,6 +1,7 @@
 package com.expensio.backend.budgets.dto;
 
 import com.expensio.backend.budgets.domain.BudgetSource;
+import com.expensio.backend.budgets.domain.PaceStatus;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -24,6 +25,11 @@ public record BudgetItemDto(
         boolean carryForward,
         UUID originalBudgetId,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        double percentUsed,
+        int daysLeft,
+        long safeToSpendMinorPerDay,
+        long projectedSpendMinor,
+        PaceStatus paceStatus
 ) {
 }

@@ -37,6 +37,19 @@ public class BudgetCommandService {
     private final BudgetsProperties properties;
     private final FriendsRateLimiter rateLimiter;
     private BudgetMonthSignal budgetMonthSignal;
+    private BudgetAlertService budgetAlertService;
+
+    @Autowired(required = false)
+    public void setBudgetAlertService(BudgetAlertService budgetAlertService) {
+        this.budgetAlertService = budgetAlertService;
+    }
+
+    private void evaluateMonth(UUID userId, int month, int year) {
+        if (budgetAlertService == null) {
+            return;
+        }
+        budgetAlertService.evaluateUserMonth(userId, year, month);
+    }
 
     public BudgetCommandService(
             UserRepository userRepository,
@@ -124,6 +137,7 @@ public class BudgetCommandService {
                 "source=" + saved.getSource() + ",amountMinor=" + saved.getAmountMinor()
                         + ",period=" + saved.getYear() + "-" + saved.getMonth());
         signal(userId, saved.getMonth(), saved.getYear());
+        evaluateMonth(userId, saved.getMonth(), saved.getYear());
 
         long spent = expenseProvider.getSpentMinorByBudget(userId, saved.getYear(), saved.getMonth())
                 .getOrDefault(saved.getId(), 0L);
@@ -179,6 +193,7 @@ public class BudgetCommandService {
         writeAuditLog(userId, "BUDGET_UPDATED", saved.getId(),
                 "source=" + saved.getSource() + ",amountMinor=" + saved.getAmountMinor());
         signal(userId, saved.getMonth(), saved.getYear());
+        evaluateMonth(userId, saved.getMonth(), saved.getYear());
 
         long spent = expenseProvider.getSpentMinorByBudget(userId, saved.getYear(), saved.getMonth())
                 .getOrDefault(saved.getId(), 0L);
@@ -223,7 +238,10 @@ public class BudgetCommandService {
 
         writeAuditLog(userId, "PARTICIPANT_SHARE_ASSIGNED", expenseId, "budgetId=" + budgetId);
         if (budgetId != null) {
-            budgetRepository.findById(budgetId).ifPresent(budget -> signal(userId, budget.getMonth(), budget.getYear()));
+            budgetRepository.findById(budgetId).ifPresent(budget -> {
+                signal(userId, budget.getMonth(), budget.getYear());
+                evaluateMonth(userId, budget.getMonth(), budget.getYear());
+            });
         }
     }
 

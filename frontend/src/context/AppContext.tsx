@@ -39,6 +39,8 @@ import type {
 } from '../types';
 import { apiClient } from '../services/api/apiClient';
 import { friendsApi, readFriendsCache } from '../services/api/friendsApi';
+import { splitsApi } from '../services/api/splitsApi';
+import type { SplitBalancesSummary } from '../types/splits';
 import { FriendsApiError, isAbortError, normalizeFriendsError } from '../services/api/friendsErrors';
 import {
   createParticipantSnapshotMap,
@@ -165,6 +167,8 @@ interface AppState {
   setFriendsScreenVisible: (visible: boolean) => void;
   clearNewIncomingAlert: () => void;
   refreshFriends: () => Promise<void>;
+  splitBalances: SplitBalancesSummary | null;
+  refreshSplitBalances: () => Promise<SplitBalancesSummary | null>;
   prefetchFriends: () => void;
   searchFriendCandidates: (query: string, signal?: AbortSignal) => Promise<SearchCandidate[]>;
   sendFriendRequest: (candidate: SearchCandidate) => Promise<void>;
@@ -285,6 +289,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [recurringPayments, setRecurringPayments] = useState<RecurringPayment[]>([]);
   const [friendships, setFriendships] = useState<Friendship[]>([]);
   const [serverFriendCounts, setServerFriendCounts] = useState<FriendsCounts | null>(null);
+  const [splitBalances, setSplitBalances] = useState<SplitBalancesSummary | null>(null);
   const [friendsLoading, setFriendsLoading] = useState(false);
   const [friendsRefreshing, setFriendsRefreshing] = useState(false);
   const [friendsError, setFriendsError] = useState<string | null>(null);
@@ -444,6 +449,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await refreshFriendsInternal('manual');
   }, [refreshFriendsInternal]);
 
+  const refreshSplitBalances = useCallback(async (): Promise<SplitBalancesSummary | null> => {
+    if (!FRIENDS_CONFIG.FRIENDS_ENABLED) return null;
+    try {
+      const summary = await splitsApi.getBalances();
+      setSplitBalances(summary);
+      return summary;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const runWithLocalLock = useCallback(async (key: string, operation: () => Promise<void>) => {
     if (operationLocksRef.current.has(key)) return;
     operationLocksRef.current.add(key);
@@ -488,7 +504,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reportEmail: '',
     });
     setFriendships([]);
-      setServerFriendCounts(null);
+    setServerFriendCounts(null);
+    setSplitBalances(null);
     setFriends([]);
     setSplitGroups([]);
     setSplits([]);
@@ -548,7 +565,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         incomeRupees: '', cashRupees: '', savingsRupees: '',
       });
       setFriendships([]);
-      setServerFriendCounts(null);
+    setServerFriendCounts(null);
+    setSplitBalances(null);
       setFriends([]);
       setSplitGroups([]);
       setSplits([]);
@@ -595,15 +613,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
     } else {
       setFriendships([]);
-      setServerFriendCounts(null);
+    setServerFriendCounts(null);
+    setSplitBalances(null);
       setFriends([]);
     }
 
     // Revalidate in background (cached-first: never block cold-start or login first paint)
     if (ownerId && FRIENDS_CONFIG.FRIENDS_ENABLED) {
       void refreshFriendsInternal('initial');
+      void refreshSplitBalances();
     }
-  }, [refreshFriendsInternal]);
+  }, [refreshFriendsInternal, refreshSplitBalances]);
 
   const dismissToast = useCallback((id: number) => {
     if (toastTimer.current) {
@@ -1433,6 +1453,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setFriendsSyncMeta((prev) => (prev.hasNewIncomingAlert ? { ...prev, hasNewIncomingAlert: false } : prev));
       },
       refreshFriends,
+      splitBalances,
+      refreshSplitBalances,
       prefetchFriends: () => {
         if (authPhase !== 'main') return;
         if (!friendsFetchAbortRef.current && !friendsLoading && !friendsRefreshing) {
@@ -1930,7 +1952,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setAuthPhase('otp');
       },
     }),
-    [authPhase, restoreError, restoreLocalState, restoreAccountData, clearInMemoryUserState, persistLocalData, runWithLocalLock, notifyBudgetThresholds, showToast, phone, countryCode, profile, profileState, preferences, friends, splitGroups, splits, transactions, budgets, goals, recurringPayments, verificationChannel, verificationTarget, verificationReturnPhase, otpCooldownSeconds, emailAuthMode, passwordResetEmail, pendingResetToken, phoneVerified, emailVerified, onboardingDraft, onboardingStep, friendships, acceptedFriendships, incomingFriendships, outgoingFriendships, friendCounts, friendsLoading, friendsRefreshing, friendsError, friendsNormalizedError, friendsSyncMeta, pendingFriendActionIds, addFriendTriggerCount, refreshFriends, refreshFriendsInternal, syncPendingActionState],
+    [authPhase, restoreError, restoreLocalState, restoreAccountData, clearInMemoryUserState, persistLocalData, runWithLocalLock, notifyBudgetThresholds, showToast, phone, countryCode, profile, profileState, preferences, friends, splitGroups, splits, transactions, budgets, goals, recurringPayments, verificationChannel, verificationTarget, verificationReturnPhase, otpCooldownSeconds, emailAuthMode, passwordResetEmail, pendingResetToken, phoneVerified, emailVerified, onboardingDraft, onboardingStep, friendships, acceptedFriendships, incomingFriendships, outgoingFriendships, friendCounts, friendsLoading, friendsRefreshing, friendsError, friendsNormalizedError, friendsSyncMeta, pendingFriendActionIds, addFriendTriggerCount, refreshFriends, refreshFriendsInternal, splitBalances, refreshSplitBalances, syncPendingActionState],
   );
 
   return (

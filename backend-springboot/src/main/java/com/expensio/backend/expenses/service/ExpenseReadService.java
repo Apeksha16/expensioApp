@@ -287,8 +287,9 @@ public class ExpenseReadService {
         String categoryName = matchedBudget != null
                 ? matchedBudget.getName()
                 : ("others".equalsIgnoreCase(categoryId) ? "Others" : categoryId);
-        String iconId = matchedBudget != null
-                ? matchedBudget.getIconId()
+        // The icon stays with the expense category. A later budget icon edit must not rewrite it.
+        String iconId = categoryId != null && !categoryId.isBlank()
+                ? categoryId.toLowerCase(Locale.ROOT)
                 : budgetsProperties.getDefaultIconId();
 
         User creator = usersById.get(expense.getCreatorUserId());

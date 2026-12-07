@@ -19,6 +19,8 @@ public enum SplitErrorCode {
     PAYMENT_ACCESS_DENIED(HttpStatus.FORBIDDEN, "You are not authorized for this payment action"),
     PAYMENT_EXCEEDS_DEBT(HttpStatus.UNPROCESSABLE_ENTITY, "Payment amount exceeds remaining eligible debt"),
     INVALID_PAYMENT_STATE(HttpStatus.CONFLICT, "Payment state transition is not permitted"),
+    FRIEND_NOT_FOUND(HttpStatus.NOT_FOUND, "Friend not found"),
+    INVALID_CURSOR(HttpStatus.BAD_REQUEST, "Invalid pagination cursor"),
     IDEMPOTENCY_CONFLICT(HttpStatus.CONFLICT, "Idempotency-Key was already used with a different payload"),
     VERSION_CONFLICT(HttpStatus.CONFLICT, "Resource was modified concurrently; refresh and retry"),
     VALIDATION_ERROR(HttpStatus.BAD_REQUEST, "Validation failed for request payload"),

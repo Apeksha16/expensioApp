@@ -89,4 +89,12 @@ public class ExpenseController {
         expenseCommandService.deleteExpense(principal.getUserId(), expenseId);
         return ResponseEntity.noContent().build();
     }
+
+    @PostMapping("/{expenseId}/restore")
+    public ResponseEntity<Void> restoreExpense(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable UUID expenseId) {
+        expenseCommandService.restoreExpense(principal.getUserId(), expenseId);
+        return ResponseEntity.noContent().build();
+    }
 }

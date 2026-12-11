@@ -29,10 +29,37 @@ function rupees(value: number) {
   return formatINR(amount);
 }
 
-export function paceLine(item: BudgetItem) {
+export interface BudgetPaceMetrics {
+  safePerDay: string;
+  projected: string;
+  statusLabel: string;
+  daysLeftLabel: string | null;
+  isProjectedOver: boolean;
+}
+
+export function budgetPaceMetrics(item: BudgetItem): BudgetPaceMetrics | null {
   if (item.safeToSpend == null || item.projectedSpend == null) return null;
   const safe = rupees(item.safeToSpend);
   const projected = rupees(item.projectedSpend);
   if (safe == null || projected == null) return null;
-  return `${safe}/day · Projected ${projected} · ${budgetStatusLabel(item)}`;
+
+  let daysLeftLabel: string | null = null;
+  if (item.daysLeft != null && Number.isFinite(item.daysLeft)) {
+    const days = Math.round(item.daysLeft);
+    daysLeftLabel = days <= 0 ? 'Ended' : days === 1 ? '1 day' : `${days} days`;
+  }
+
+  return {
+    safePerDay: `${safe}/day`,
+    projected,
+    statusLabel: budgetStatusLabel(item),
+    daysLeftLabel,
+    isProjectedOver: item.allocated > 0 && item.projectedSpend > item.allocated,
+  };
+}
+
+export function paceLine(item: BudgetItem) {
+  const metrics = budgetPaceMetrics(item);
+  if (!metrics) return null;
+  return `${metrics.safePerDay} · Projected ${metrics.projected} · ${metrics.statusLabel}`;
 }

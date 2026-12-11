@@ -10,6 +10,11 @@ export type SplitPaymentStatus =
   | 'FORGIVEN'
   | 'REVERSED';
 
+export type SplitMethodWire = 'EQUAL' | 'EXACT_AMOUNT' | 'PERCENTAGE' | 'SHARES';
+export type SplitExpenseStatusWire = 'ACTIVE' | 'VOIDED';
+export type ShareReviewStatus = 'PENDING' | 'ACKNOWLEDGED' | 'FLAGGED';
+export type GroupMemberRole = 'ADMIN' | 'MEMBER';
+
 export interface FriendGroupBalance {
   groupId: string;
   groupName: string;
@@ -115,4 +120,117 @@ export interface SplitBalancesSummary {
   calculatedAt: string;
   people: PersonBalance[];
   groups: GroupBalanceSummary[];
+}
+
+export interface SplitShareRecord {
+  participantId: string;
+  displayName: string;
+  isGuest: boolean;
+  shareMinor: number;
+  percentageBps: number | null;
+  weight: number | null;
+  reviewStatus: ShareReviewStatus;
+  flagReason: string | null;
+}
+
+export interface SplitExpenseRecord {
+  id: string;
+  groupId: string | null;
+  creatorUserId: string;
+  payerParticipantId: string;
+  payerName: string;
+  title: string;
+  totalMinor: number;
+  currency: string;
+  splitMethod: SplitMethodWire;
+  expenseDate: string;
+  category: string | null;
+  note: string | null;
+  receiptRef: string | null;
+  status: SplitExpenseStatusWire;
+  replacesExpenseId: string | null;
+  version: number | null;
+  shares: SplitShareRecord[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SplitShareInputRequest {
+  participantId: string;
+  shareMinor?: number | null;
+  percentageBps?: number | null;
+  weight?: number | null;
+}
+
+export interface CreateSplitExpensePayload {
+  groupId?: string | null;
+  payerParticipantId?: string | null;
+  title: string;
+  totalMinor: number;
+  splitMethod: SplitMethodWire;
+  expenseDate?: string | null;
+  category?: string | null;
+  note?: string | null;
+  receiptRef?: string | null;
+  shares: SplitShareInputRequest[];
+}
+
+export interface UpdateSplitExpensePayload {
+  payerParticipantId?: string | null;
+  title: string;
+  totalMinor: number;
+  splitMethod: SplitMethodWire;
+  expenseDate: string;
+  category?: string | null;
+  note?: string | null;
+  receiptRef?: string | null;
+  shares: SplitShareInputRequest[];
+  version?: number | null;
+}
+
+export interface SplitGroupMember {
+  participantId: string;
+  displayName: string;
+  isGuest: boolean;
+  role: GroupMemberRole;
+  joinedAt: string;
+}
+
+export interface SplitGroupRecord {
+  id: string;
+  name: string;
+  description: string | null;
+  createdByUserId: string;
+  members: SplitGroupMember[];
+  createdAt: string;
+}
+
+export interface CreateSplitGroupPayload {
+  name: string;
+  description?: string | null;
+  memberParticipantIds?: string[];
+}
+
+export interface SimplifiedTransfer {
+  fromParticipantId: string;
+  fromName: string;
+  toParticipantId: string;
+  toName: string;
+  amountMinor: number;
+}
+
+export interface GroupSimplifyResponse {
+  groupId: string;
+  suggestedTransfers: SimplifiedTransfer[];
+  calculatedAt: string;
+}
+
+export interface SplitActivityItem {
+  id: string;
+  aggregateType: string;
+  aggregateId: string;
+  actorUserId: string;
+  action: string;
+  detailsJson: string | null;
+  createdAt: string;
 }

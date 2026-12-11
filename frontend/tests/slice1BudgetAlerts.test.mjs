@@ -13,7 +13,7 @@ const fixture = JSON.parse(
 );
 
 const req = Module.createRequire(import.meta.url);
-const { paceLabel, budgetStatusLabel, paceLine } = req(path.join(distDir, 'screens/budgets/budgetPace.js'));
+const { paceLabel, budgetStatusLabel, budgetPaceMetrics, paceLine } = req(path.join(distDir, 'screens/budgets/budgetPace.js'));
 const { missingBudgetCopy, readBudgetAlert } = req(path.join(distDir, 'screens/budgets/budgetMissing.js'));
 const { formatUnreadBadge } = req(path.join(distDir, 'services/unreadBadge.js'));
 const { mergeNotificationItems } = req(path.join(distDir, 'services/api/notificationList.js'));
@@ -46,6 +46,32 @@ test('pace formatting covers zero, non-finite, sub-rupee and threshold labels', 
   assert.equal(budgetStatusLabel(item({ paceStatus: null, status: 'EXHAUSTED' })), 'Exceeded');
   assert.equal(budgetStatusLabel(item({ paceStatus: null, status: 'NEAR_LIMIT' })), 'Warning');
   assert.equal(budgetStatusLabel(item({ paceStatus: 'NOT_A_STATUS', status: 'OVERSPENT' })), 'On track');
+});
+
+test('budgetPaceMetrics formats structured pace fields and over-projection state', () => {
+  assert.deepEqual(
+    budgetPaceMetrics(item({ allocated: 2030, safeToSpend: 78, projectedSpend: 2500, daysLeft: 26, paceStatus: 'WARNING' })),
+    {
+      safePerDay: '₹78/day',
+      projected: '₹2,500',
+      statusLabel: 'Warning',
+      daysLeftLabel: '26 days',
+      isProjectedOver: true,
+    },
+  );
+  assert.equal(
+    budgetPaceMetrics(item({ allocated: 2030, safeToSpend: 0, projectedSpend: 0, daysLeft: 1 })).daysLeftLabel,
+    '1 day',
+  );
+  assert.equal(
+    budgetPaceMetrics(item({ allocated: 2030, safeToSpend: 0, projectedSpend: 0, daysLeft: 0 })).daysLeftLabel,
+    'Ended',
+  );
+  assert.equal(
+    budgetPaceMetrics(item({ allocated: 2030, safeToSpend: 0, projectedSpend: 0, daysLeft: null })).daysLeftLabel,
+    null,
+  );
+  assert.equal(budgetPaceMetrics(item({ safeToSpend: null, projectedSpend: 100 })), null);
 });
 
 test('unread badge hides at zero and caps at 99+', () => {

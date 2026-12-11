@@ -2,6 +2,7 @@ package com.expensio.backend.expenses.service;
 
 import com.expensio.backend.budgets.config.BudgetsProperties;
 import com.expensio.backend.budgets.domain.Budget;
+import com.expensio.backend.budgets.policy.BudgetPace;
 import com.expensio.backend.budgets.repository.BudgetRepository;
 import com.expensio.backend.expenses.config.ExpensesProperties;
 import com.expensio.backend.expenses.domain.Expense;
@@ -27,6 +28,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.function.Function;
@@ -158,11 +160,60 @@ public class ExpenseReadService {
 
     @Transactional(readOnly = true)
     public ExpenseCategoriesResponse getCategories(UUID userId, String monthParam) {
+        return getCategories(userId, monthParam, BudgetPace.USER_ZONE);
+    }
+
+    @Transactional(readOnly = true)
+    public ExpenseCategoriesResponse getCategories(UUID userId, String monthParam, ZoneId userZone) {
         YearMonth ym = parseYearMonth(monthParam);
+        YearMonth currentMonth = YearMonth.from(BudgetPace.today(clock, userZone));
         List<Budget> budgets = budgetRepository.findByUserIdAndYearAndMonthOrderByCreatedAtAscIdAsc(
                 userId, ym.getYear(), ym.getMonthValue());
 
         Map<String, ExpenseCategoryDto> deduped = new LinkedHashMap<>();
+        if (ym.isBefore(currentMonth)) {
+            for (Budget b : budgets) {
+                if (!b.isCarryForward()) {
+                    continue;
+                }
+                String key = b.getCategoryId().toLowerCase(Locale.ROOT);
+                deduped.putIfAbsent(key, new ExpenseCategoryDto(
+                        b.getCategoryId(),
+                        b.getName(),
+                        b.getIconId(),
+                        b.getSource(),
+                        false
+                ));
+            }
+
+            List<Budget> recurringBudgets = budgetRepository
+                    .findByUserIdAndCarryForwardTrueOrderByYearDescMonthDescCreatedAtAscIdAsc(userId);
+            // Prefer recurring templates from <= currentMonth before future copies.
+            recurringBudgets.stream()
+                    .filter(b -> !YearMonth.of(b.getYear(), b.getMonth()).isAfter(currentMonth))
+                    .forEach(b -> {
+                        String key = b.getCategoryId().toLowerCase(Locale.ROOT);
+                        deduped.putIfAbsent(key, new ExpenseCategoryDto(
+                                b.getCategoryId(),
+                                b.getName(),
+                                b.getIconId(),
+                                b.getSource(),
+                                false
+                        ));
+                    });
+            for (Budget b : recurringBudgets) {
+                String key = b.getCategoryId().toLowerCase(Locale.ROOT);
+                deduped.putIfAbsent(key, new ExpenseCategoryDto(
+                        b.getCategoryId(),
+                        b.getName(),
+                        b.getIconId(),
+                        b.getSource(),
+                        false
+                ));
+            }
+            return new ExpenseCategoriesResponse(ym.toString(), List.copyOf(deduped.values()));
+        }
+
         for (Budget b : budgets) {
             String key = b.getCategoryId().toLowerCase(Locale.ROOT);
             deduped.putIfAbsent(key, new ExpenseCategoryDto(

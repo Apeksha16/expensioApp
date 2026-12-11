@@ -27,7 +27,7 @@ public class CorsConfig {
                 "expensio://*"
         ));
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "X-Requested-With", "Accept", "Origin", "X-Request-Id", "X-Correlation-Id"));
+        configuration.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "X-Requested-With", "Accept", "Origin", "X-Request-Id", "X-Correlation-Id", "X-Timezone", "Idempotency-Key"));
         configuration.setExposedHeaders(List.of("Authorization", "X-Request-Id", "X-Correlation-Id"));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);

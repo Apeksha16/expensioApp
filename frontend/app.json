@@ -42,7 +42,8 @@
             "usePrecompiledModules": false
           }
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ]
   }
 }

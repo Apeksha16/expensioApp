@@ -17,6 +17,7 @@ interface RollingCurrencyProps {
   /** Final amount in rupees when the reel stops. A sample amount is used when omitted. */
   finalAmount?: number;
   prefix?: string;
+  suffix?: string;
   durationMs?: number;
   /** Color, family, and size only. The reel measures itself from this style. */
   style?: StyleProp<TextStyle>;
@@ -135,6 +136,7 @@ function Measure({
 
 function RollingDigitColumn({
   digit,
+  direction,
   slot,
   durationMs,
   delayMs,
@@ -142,6 +144,7 @@ function RollingDigitColumn({
   fadeColor,
 }: {
   digit: string;
+  direction: 1 | -1;
   slot: Box;
   durationMs: number;
   delayMs: number;
@@ -149,24 +152,64 @@ function RollingDigitColumn({
   fadeColor: string;
 }) {
   const target = Number(digit);
-  const startOffset = -((1 * 10) + ((target + 3) % 10)) * slot.height;
-  const endOffset = -(((REEL_LOOPS - 1) * 10) + target) * slot.height;
-  const translateY = useRef(new Animated.Value(startOffset)).current;
+  const initialStartOffset = -((1 * 10) + ((target + 3) % 10)) * slot.height;
+  const initialEndOffset = -(((REEL_LOOPS - 1) * 10) + target) * slot.height;
+  const translateY = useRef(new Animated.Value(initialStartOffset)).current;
+  const mountedDigitRef = useRef<number | null>(null);
+  const slotHeightRef = useRef(slot.height);
 
   useEffect(() => {
-    translateY.setValue(startOffset);
-    const animation = Animated.sequence([
-      Animated.delay(delayMs),
-      Animated.timing(translateY, {
-        toValue: endOffset,
-        duration: durationMs,
-        easing: Easing.bezier(0.12, 0.7, 0.16, 1),
-        useNativeDriver: true,
-      }),
-    ]);
+    const prevDigit = mountedDigitRef.current;
+    const prevHeight = slotHeightRef.current;
+    slotHeightRef.current = slot.height;
+
+    if (prevDigit === null) {
+      mountedDigitRef.current = target;
+      translateY.setValue(initialStartOffset);
+      const animation = Animated.sequence([
+        Animated.delay(delayMs),
+        Animated.timing(translateY, {
+          toValue: initialEndOffset,
+          duration: durationMs,
+          easing: Easing.bezier(0.12, 0.7, 0.16, 1),
+          useNativeDriver: true,
+        }),
+      ]);
+      animation.start();
+      return () => animation.stop();
+    }
+
+    if (prevDigit === target) {
+      if (prevHeight !== slot.height) {
+        translateY.setValue(-(1 * 10 + target) * slot.height);
+      }
+      return;
+    }
+
+    mountedDigitRef.current = target;
+    let startIndex: number;
+    let endIndex: number;
+    let steps: number;
+    if (direction >= 0) {
+      steps = (target - prevDigit + 10) % 10 || 10;
+      startIndex = 1 * 10 + prevDigit;
+      endIndex = startIndex + steps;
+    } else {
+      steps = (prevDigit - target + 10) % 10 || 10;
+      startIndex = 2 * 10 + prevDigit;
+      endIndex = startIndex - steps;
+    }
+
+    translateY.setValue(-startIndex * slot.height);
+    const animation = Animated.timing(translateY, {
+      toValue: -endIndex * slot.height,
+      duration: 520 + steps * 75,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
     animation.start();
     return () => animation.stop();
-  }, [delayMs, durationMs, endOffset, startOffset, translateY]);
+  }, [delayMs, direction, durationMs, initialEndOffset, initialStartOffset, slot.height, target, translateY]);
 
   const fadeEdge = slot.height >= 32 ? Math.round(slot.height * 0.16) : 0;
   const [solid, clear] = fadeWithAlpha(fadeColor);
@@ -205,11 +248,13 @@ function RollingDigitColumn({
 
 function StaticAmount({
   prefix,
+  suffix,
   formatted,
   textStyle,
   slotHeight,
 }: {
   prefix: string;
+  suffix: string;
   formatted: string;
   textStyle: TextStyle;
   slotHeight: number;
@@ -220,7 +265,7 @@ function StaticAmount({
       maxFontSizeMultiplier={1.05}
       numberOfLines={1}
     >
-      {prefix}{formatted}
+      {prefix}{formatted}{suffix}
     </Text>
   );
 }
@@ -233,6 +278,7 @@ function StaticAmount({
 export function RollingCurrency({
   finalAmount,
   prefix = '₹',
+  suffix = '',
   durationMs = AMOUNT_REEL_DURATION_MS,
   style,
   fadeColor = colors.surprise,
@@ -241,6 +287,13 @@ export function RollingCurrency({
     () => (typeof finalAmount === 'number' ? Math.round(finalAmount) : pickRandomAmount()),
     [finalAmount],
   );
+  const prevTargetRef = useRef(target);
+  const directionRef = useRef<1 | -1>(1);
+  if (target !== prevTargetRef.current) {
+    directionRef.current = target >= prevTargetRef.current ? 1 : -1;
+    prevTargetRef.current = target;
+  }
+  const direction = directionRef.current;
   const formatted = formatAmount(target);
   const { box, text } = splitStyle(style);
   const fontSize = typeof text.fontSize === 'number' ? text.fontSize : 16;
@@ -276,22 +329,25 @@ export function RollingCurrency({
   const digitCount = digitIndexes.length;
 
   return (
-    <View style={[styles.row, box]} accessibilityLabel={`${prefix}${formatted}`}>
+    <View style={[styles.row, box]} accessibilityLabel={`${prefix}${formatted}${suffix}`}>
       <Measure sample="8" style={face} onSize={(box) => setDigitBox((prev) => (sameBox(prev, box) ? prev : box))} />
-      <Measure sample={prefix || '₹'} style={face} onSize={(box) => setPrefixBox((prev) => (sameBox(prev, box) ? prev : box))} />
+      <Measure sample={prefix || suffix || '₹'} style={face} onSize={(box) => setPrefixBox((prev) => (sameBox(prev, box) ? prev : box))} />
       <Measure sample="," style={face} onSize={(box) => setCommaBox((prev) => (sameBox(prev, box) ? prev : box))} />
       {reduceMotion && slotHeight > 0 ? (
-        <StaticAmount prefix={prefix} formatted={formatted} textStyle={face} slotHeight={slotHeight} />
+        <StaticAmount prefix={prefix} suffix={suffix} formatted={formatted} textStyle={face} slotHeight={slotHeight} />
       ) : null}
       {!reduceMotion && ready && digitSlot && prefixBox && commaBox ? (
         <>
-          <View style={{ height: slotHeight, justifyContent: 'center' }}>
-            <Text style={face} maxFontSizeMultiplier={1.05}>{prefix}</Text>
-          </View>
+          {prefix.length > 0 ? (
+            <View style={{ height: slotHeight, justifyContent: 'center' }}>
+              <Text style={face} maxFontSizeMultiplier={1.05}>{prefix}</Text>
+            </View>
+          ) : null}
           {formatted.split('').map((ch, index) => {
+            const posFromRight = formatted.length - 1 - index;
             if (ch < '0' || ch > '9') {
               return (
-                <View key={`s-${index}`} style={{ height: slotHeight, width: commaBox.width, justifyContent: 'center', alignItems: 'center' }}>
+                <View key={`s-${posFromRight}`} style={{ height: slotHeight, width: commaBox.width, justifyContent: 'center', alignItems: 'center' }}>
                   <Text style={face} maxFontSizeMultiplier={1.05}>{ch}</Text>
                 </View>
               );
@@ -299,8 +355,9 @@ export function RollingCurrency({
             const order = digitIndexes.indexOf(index);
             return (
               <RollingDigitColumn
-                key={`d-${index}-${ch}`}
+                key={`d-${posFromRight}`}
                 digit={ch}
+                direction={direction}
                 slot={digitSlot}
                 durationMs={durationMs + (digitCount - 1 - order) * 220}
                 delayMs={order * 45}
@@ -309,6 +366,11 @@ export function RollingCurrency({
               />
             );
           })}
+          {suffix.length > 0 ? (
+            <View style={{ height: slotHeight, justifyContent: 'center' }}>
+              <Text style={face} maxFontSizeMultiplier={1.05}>{suffix}</Text>
+            </View>
+          ) : null}
         </>
       ) : null}
     </View>

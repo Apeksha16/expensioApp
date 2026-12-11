@@ -1,5 +1,6 @@
 package com.expensio.backend.splits.controller;
 
+import com.expensio.backend.budgets.policy.BudgetPace;
 import com.expensio.backend.security.UserPrincipal;
 import com.expensio.backend.splits.dto.*;
 import com.expensio.backend.splits.service.SplitBalanceService;
@@ -122,9 +123,10 @@ public class SplitBalanceAndPaymentController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable UUID friendId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestHeader(value = "X-Timezone", required = false) String timeZone,
             @Valid @RequestBody FriendSettleUpRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(paymentService.settleWithFriend(principal.getUserId(), friendId, request, idempotencyKey));
+                .body(paymentService.settleWithFriend(principal.getUserId(), friendId, request, idempotencyKey, BudgetPace.parseZoneId(timeZone)));
     }
 
     @PostMapping("/payments/{paymentId}/undo")

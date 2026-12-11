@@ -15,7 +15,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { Gesture, GestureDetector, type GestureType } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useKeyboardState } from 'react-native-keyboard-controller';
 import Animated, {
   Easing,
@@ -68,15 +68,14 @@ const cursorIn = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
 const cursorOut = FadeOut.duration(140).reduceMotion(ReduceMotion.System);
 const digitIn = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
 const digitOut = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
-const shimmerIn = FadeIn.duration(220).reduceMotion(ReduceMotion.System);
-const shimmerOut = FadeOut.duration(200).reduceMotion(ReduceMotion.System);
-const pageIn = FadeInDown.duration(340).reduceMotion(ReduceMotion.System);
+const shimmerIn = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
+const pageIn = FadeIn.duration(220).easing(Easing.out(Easing.cubic)).reduceMotion(ReduceMotion.System);
 const SCROLL_FADE = 36;
 const ACTION_WIDTH = 64;
 const ACTION_GAP = 8;
 const REVEAL_WIDTH = ACTION_WIDTH * 2 + ACTION_GAP;
 const swipeSpring = { damping: 24, stiffness: 280, mass: 0.55, reduceMotion: ReduceMotion.System };
-const pageShift = LinearTransition.duration(320).reduceMotion(ReduceMotion.System);
+const pageShift = LinearTransition.duration(260).easing(Easing.out(Easing.cubic)).reduceMotion(ReduceMotion.System);
 
 function shiftMonth(month: number, year: number, delta: number) {
   const date = new Date(year, month - 1 + delta, 1);
@@ -261,13 +260,18 @@ export function BudgetsScreen() {
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const writeGenerationRef = useRef(0);
 
-  const reloadOpenMonth = useCallback(async () => {
+  const reloadOpenMonth = useCallback(async (minDelayMs = 0) => {
     const generation = ++loadGenerationRef.current;
     const requestedMonth = month;
     const requestedYear = year;
+    const delayMs = typeof minDelayMs === 'number' && minDelayMs > 0 ? minDelayMs : 0;
+    const delayPromise = delayMs > 0
+      ? new Promise<void>((resolve) => setTimeout(resolve, delayMs))
+      : Promise.resolve();
     const [monthData, meta] = await Promise.all([
       budgetsApi.getMonth(requestedMonth, requestedYear),
       metadata ? Promise.resolve(metadata) : budgetsApi.getMetadata(),
+      delayPromise,
     ]);
     if (generation !== loadGenerationRef.current) return;
     if (monthRef.current !== requestedMonth || yearRef.current !== requestedYear) return;
@@ -367,30 +371,6 @@ export function BudgetsScreen() {
     );
   }, [applyMonth, nextScale, pageWidth, prevScale, sliding, translateX]);
 
-  const monthGesture = useMemo(() => {
-    const pan = Gesture.Pan()
-      .activeOffsetX([-18, 18])
-      .failOffsetY([-14, 14])
-      .onUpdate((event) => {
-        if (sliding.value) return;
-        const width = Math.max(pageWidth.value, 1);
-        let next = event.translationX;
-        if (next > width) next = width + (next - width) * 0.18;
-        if (next < -width) next = -width + (next + width) * 0.18;
-        translateX.value = next;
-      })
-      .onEnd((event) => {
-        if (sliding.value) return;
-        const width = Math.max(pageWidth.value, 1);
-        const goNext = event.translationX < -width * 0.22 || event.velocityX < -700;
-        const goPrev = event.translationX > width * 0.22 || event.velocityX > 700;
-        if (goNext) finishSlide(1);
-        else if (goPrev) finishSlide(-1);
-        else translateX.value = withSpring(0, { damping: 22, stiffness: 240, mass: 0.7 });
-      });
-    return pan;
-  }, [finishSlide, pageWidth, sliding, translateX]);
-
   const pageStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }],
   }));
@@ -433,8 +413,7 @@ export function BudgetsScreen() {
         </View>
       </View>
 
-      <GestureDetector gesture={monthGesture}>
-        <View style={styles.pager} onLayout={(event) => { pageWidth.value = event.nativeEvent.layout.width; }}>
+      <View style={styles.pager} onLayout={(event) => { pageWidth.value = event.nativeEvent.layout.width; }}>
           <View style={styles.monthBar}>
             <Animated.View style={prevBtnStyle}>
               <Pressable accessibilityRole="button" accessibilityLabel="Previous month" onPress={() => runOnUI(finishSlide)(-1)} style={styles.monthBtn}>
@@ -461,55 +440,52 @@ export function BudgetsScreen() {
         onScroll={onPageScroll}
       >
         {error ? <Text style={styles.error}>{error}</Text> : null}
-        <Animated.View layout={pageShift}>
-          {loading && !data ? (
-            <Animated.View
-              key="budgets-shimmer"
-              entering={shimmerIn}
-              exiting={shimmerOut}
-            >
-              <BudgetsMonthSkeleton />
-            </Animated.View>
-          ) : (
-            <Animated.View
-              key={`budgets-${month}-${year}`}
-              entering={pageIn}
-              style={styles.stack}
-            >
-              {data ? <SummaryStrip data={data} /> : null}
+        {(loading && !data) || data ? (
+          <View style={styles.stack}>
+            <SummaryStrip data={data} />
+            {loading && !data ? (
+              <Animated.View key="budgets-shimmer" entering={shimmerIn}>
+                <BudgetsListSkeleton />
+              </Animated.View>
+            ) : (
+              <Animated.View
+                key={`budgets-${month}-${year}`}
+                entering={pageIn}
+                layout={pageShift}
+                style={styles.stack}
+              >
+                {featured.length > 0 ? (
+                  <>
+                    <Section title="Needs attention" icon="pin-outline" />
+                    <View style={styles.featuredRow}>
+                      {featured.map((item) => (
+                        <FeaturedCard key={item.id} item={item} onPress={() => openBudget(item)} />
+                      ))}
+                    </View>
+                  </>
+                ) : null}
 
-              {featured.length > 0 ? (
-                <>
-                  <Section title="Needs attention" icon="pin-outline" />
-                  <View style={styles.featuredRow}>
-                    {featured.map((item) => (
-                      <FeaturedCard key={item.id} item={item} onPress={() => openBudget(item)} />
-                    ))}
-                  </View>
-                </>
-              ) : null}
-
-              <Section title="All budgets" icon="albums-outline" />
-              {budgets.length === 0 ? (
-                <EmptyState
-                  icon="pie-chart-outline"
-                  title="No budgets this month"
-                  description="Add a budget for income or cash."
-                />
-              ) : budgets.map((item) => (
-                <BudgetRow
-                  key={item.id}
-                  item={item}
-                  monthGesture={monthGesture}
-                  openRowId={openRowId}
-                  onOpen={() => openBudget(item)}
-                  onEdit={() => setEditor(item)}
-                  onDelete={() => setPendingDelete(item)}
-                />
-              ))}
-            </Animated.View>
-          )}
-        </Animated.View>
+                <Section title="All budgets" icon="albums-outline" />
+                {budgets.length === 0 ? (
+                  <EmptyState
+                    icon="pie-chart-outline"
+                    title="No budgets this month"
+                    description="Add a budget for income or cash."
+                  />
+                ) : budgets.map((item) => (
+                  <BudgetRow
+                    key={item.id}
+                    item={item}
+                    openRowId={openRowId}
+                    onOpen={() => openBudget(item)}
+                    onEdit={() => setEditor(item)}
+                    onDelete={() => setPendingDelete(item)}
+                  />
+                ))}
+              </Animated.View>
+            )}
+          </View>
+        ) : null}
       </Animated.ScrollView>
       <Animated.View pointerEvents="none" style={[styles.scrollFade, styles.scrollFadeTop, topFadeStyle]}>
         <LinearGradient colors={[colors.background, colors.backgroundTransparent]} style={styles.scrollFadeFill} />
@@ -519,7 +495,6 @@ export function BudgetsScreen() {
       </Animated.View>
           </Animated.View>
         </View>
-      </GestureDetector>
 
       <BudgetEditorSheet
         visible={editor !== null}
@@ -540,17 +515,18 @@ export function BudgetsScreen() {
         onWriteFailed={() => { suppressRealtimeRef.current = false; }}
         onSaved={async (message) => {
           const generation = writeGenerationRef.current;
-          try {
-            await reloadOpenMonth();
-            setEditor(null);
-            showToast('success', message);
-          } catch (err) {
-            suppressRealtimeRef.current = false;
-            throw err;
-          }
-          setTimeout(() => {
-            if (writeGenerationRef.current === generation) suppressRealtimeRef.current = false;
-          }, 1600);
+          setEditor(null);
+          showToast('success', message);
+          void reloadOpenMonth(260)
+            .catch((err) => {
+              suppressRealtimeRef.current = false;
+              setError(err instanceof Error ? err.message : 'Unable to load budgets.');
+            })
+            .finally(() => {
+              setTimeout(() => {
+                if (writeGenerationRef.current === generation) suppressRealtimeRef.current = false;
+              }, 1600);
+            });
         }}
       />
 
@@ -570,26 +546,13 @@ export function BudgetsScreen() {
   );
 }
 
-function BudgetsMonthSkeleton() {
+function BudgetsListSkeleton() {
   return (
     <ShimmerGroup style={styles.skeleton}>
-      <View accessibilityLabel="Loading budgets" style={styles.summary}>
-        <View style={styles.summaryCell}>
-          <ShimmerBone tone="dark" width="70%" height={10} />
-          <ShimmerBone tone="dark" width="84%" height={16} style={styles.skeletonGap} />
-        </View>
-        <View style={styles.summaryRule} />
-        <View style={styles.summaryCell}>
-          <ShimmerBone tone="dark" width="62%" height={10} />
-          <ShimmerBone tone="dark" width="80%" height={16} style={styles.skeletonGap} />
-        </View>
-        <View style={styles.summaryRule} />
-        <View style={styles.summaryCell}>
-          <ShimmerBone tone="dark" width="50%" height={10} />
-          <ShimmerBone tone="dark" width="46%" height={16} style={styles.skeletonGap} />
-        </View>
+      <View style={styles.section}>
+        <ShimmerBone width={16} height={16} borderRadius={radius.xs} />
+        <ShimmerBone width={104} height={16} borderRadius={radius.xs} style={styles.skeletonSectionLabel} />
       </View>
-      <ShimmerBone width={120} height={16} borderRadius={radius.xs} />
       <BudgetRowSkeleton />
       <BudgetRowSkeleton />
       <BudgetRowSkeleton />
@@ -602,9 +565,9 @@ function BudgetRowSkeleton() {
     <View style={styles.row}>
       <ShimmerBone width={46} height={46} borderRadius={16} />
       <View style={styles.rowBody}>
-        <ShimmerBone width="58%" height={14} />
-        <ShimmerBone width="42%" height={11} style={styles.skeletonGap} />
-        <ShimmerBone width="100%" height={4} borderRadius={2} style={styles.skeletonGap} />
+        <ShimmerBone width="58%" height={15} style={styles.skeletonRowLine} />
+        <ShimmerBone width="42%" height={12} style={styles.skeletonRowLine} />
+        <ShimmerBone width="100%" height={4} borderRadius={2} style={styles.skeletonTrack} />
       </View>
       <ShimmerBone width={52} height={12} />
     </View>
@@ -620,7 +583,35 @@ function Section({ title, icon }: { title: string; icon: React.ComponentProps<ty
   );
 }
 
-function SummaryStrip({ data }: { data: BudgetsMonth }) {
+function SummaryStrip({ data }: { data: BudgetsMonth | null }) {
+  if (!data) {
+    return (
+      <View accessibilityLabel="Loading budgets" style={styles.summary}>
+        <ShimmerGroup style={styles.summaryRow}>
+          <View style={styles.summaryCell}>
+            <ShimmerBone tone="dark" width="70%" height={11} style={styles.skeletonSummaryLabel} />
+            <View style={styles.summaryAmountWrap}>
+              <ShimmerBone tone="dark" width="84%" height={16} />
+            </View>
+          </View>
+          <View style={styles.summaryRule} />
+          <View style={styles.summaryCell}>
+            <ShimmerBone tone="dark" width="62%" height={11} style={styles.skeletonSummaryLabel} />
+            <View style={styles.summaryAmountWrap}>
+              <ShimmerBone tone="dark" width="80%" height={16} />
+            </View>
+          </View>
+          <View style={styles.summaryRule} />
+          <View style={styles.summaryCell}>
+            <ShimmerBone tone="dark" width="50%" height={11} style={styles.skeletonSummaryLabel} />
+            <View style={styles.summaryAmountWrap}>
+              <ShimmerBone tone="dark" width="46%" height={16} />
+            </View>
+          </View>
+        </ShimmerGroup>
+      </View>
+    );
+  }
   const incomeShort = data.incomeSummary.unallocatedAmount < 0;
   const cashShort = data.cashSummary.unallocatedAmount < 0;
   return (
@@ -636,16 +627,17 @@ function SummaryStrip({ data }: { data: BudgetsMonth }) {
 
 function SummaryCell({ label, value, warn }: { label: string; value: number; warn?: boolean }) {
   return (
-    <View style={styles.summaryCell}>
+    <Animated.View entering={pageIn} style={styles.summaryCell}>
       <Text style={styles.summaryLabel}>{label}</Text>
-      <RollingCurrency
-        key={value}
-        finalAmount={value}
-        durationMs={AMOUNT_REEL_DURATION_MS}
-        fadeColor={colors.accentDark}
-        style={[styles.summaryAmount, warn && styles.summaryWarn]}
-      />
-    </View>
+      <View style={styles.summaryAmountWrap}>
+        <RollingCurrency
+          finalAmount={value}
+          durationMs={AMOUNT_REEL_DURATION_MS}
+          fadeColor={colors.accentDark}
+          style={[styles.summaryAmount, warn && styles.summaryWarn]}
+        />
+      </View>
+    </Animated.View>
   );
 }
 
@@ -668,13 +660,12 @@ function FeaturedCard({ item, onPress }: { item: BudgetItem; onPress: () => void
 }
 
 function BudgetRow({
-  item, onOpen, onEdit, onDelete, monthGesture, openRowId,
+  item, onOpen, onEdit, onDelete, openRowId,
 }: {
   item: BudgetItem;
   onOpen: () => void;
   onEdit: () => void;
   onDelete: () => void;
-  monthGesture: GestureType;
   openRowId: { value: string | null };
 }) {
   const preview = item.overspent > 0
@@ -721,7 +712,6 @@ function BudgetRow({
     .onTouchesUp((_, state) => {
       if (!tracking.value) state.fail();
     })
-    .blocksExternalGesture(monthGesture)
     .onStart(() => {
       start.value = drag.value;
       openRowId.value = item.id;
@@ -745,7 +735,7 @@ function BudgetRow({
       if (shouldOpen) openRowId.value = item.id;
       else if (openRowId.value === item.id) openRowId.value = null;
       runOnJS(setOpen)(shouldOpen);
-    }), [drag, item.id, monthGesture, openRowId, start, touchX, touchY, tracking]);
+    }), [drag, item.id, openRowId, start, touchX, touchY, tracking]);
 
   const cardStyle = useAnimatedStyle(() => ({
     marginRight: interpolate(drag.value, [-REVEAL_WIDTH, 0], [REVEAL_WIDTH + ACTION_GAP, 0], Extrapolation.CLAMP),
@@ -1130,13 +1120,18 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: spacing.md },
   skeleton: { gap: spacing.md },
   stack: { gap: spacing.md },
-  skeletonGap: { marginTop: spacing.xs },
+  skeletonSummaryLabel: { marginVertical: 2 },
+  skeletonSectionLabel: { marginVertical: 3 },
+  skeletonRowLine: { marginVertical: 3 },
+  skeletonTrack: { marginTop: 4 },
   dot: { position: 'absolute', top: 6, right: 6, width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent },
   summary: { flexDirection: 'row', alignItems: 'stretch', backgroundColor: colors.accentDark, borderRadius: radius.xxl, paddingVertical: spacing.md, paddingHorizontal: spacing.xs, ...shadows.card },
+  summaryRow: { flex: 1, flexDirection: 'row', alignItems: 'stretch' },
   summaryCell: { flex: 1, paddingHorizontal: spacing.xs, justifyContent: 'center', overflow: 'hidden' },
   summaryRule: { width: 1, backgroundColor: colors.heroBorder, marginVertical: spacing.xxs },
   summaryLabel: { ...typography.micro, color: colors.heroTextMuted },
-  summaryAmount: { ...typography.captionMedium, fontSize: 15, lineHeight: 20, color: colors.surprise, marginTop: 4 },
+  summaryAmountWrap: { minHeight: 20, marginTop: 4, justifyContent: 'center' },
+  summaryAmount: { ...typography.captionMedium, fontSize: 15, color: colors.surprise },
   summaryWarn: { color: colors.errorOnDark },
   section: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.sm },
   sectionTitle: { ...typography.h3, color: colors.accentDark },

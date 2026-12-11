@@ -2,13 +2,14 @@ package com.expensio.backend.budgets.policy;
 
 import com.expensio.backend.budgets.domain.PaceStatus;
 
+import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
 
 /**
  * Month pace for one budget. Money stays in minor units.
- * "Today" is a calendar date in the user's zone (Asia/Kolkata).
+ * "Today" is a calendar date in the user's zone (defaulting to Asia/Kolkata).
  */
 public final class BudgetPace {
 
@@ -29,8 +30,24 @@ public final class BudgetPace {
     private BudgetPace() {
     }
 
+    public static ZoneId parseZoneId(String rawZoneId) {
+        if (rawZoneId == null || rawZoneId.isBlank()) {
+            return USER_ZONE;
+        }
+        try {
+            return ZoneId.of(rawZoneId.trim());
+        } catch (DateTimeException ex) {
+            return USER_ZONE;
+        }
+    }
+
     public static LocalDate today(java.time.Clock clock) {
-        return LocalDate.now(clock.withZone(USER_ZONE));
+        return today(clock, USER_ZONE);
+    }
+
+    public static LocalDate today(java.time.Clock clock, ZoneId userZone) {
+        ZoneId zone = userZone != null ? userZone : USER_ZONE;
+        return LocalDate.now(clock.withZone(zone));
     }
 
     public static Result compute(long allocatedMinor, long spentMinor, YearMonth period, LocalDate today) {

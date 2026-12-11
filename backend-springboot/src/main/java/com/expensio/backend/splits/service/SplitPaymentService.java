@@ -1,5 +1,6 @@
 package com.expensio.backend.splits.service;
 
+import com.expensio.backend.budgets.policy.BudgetPace;
 import com.expensio.backend.friends.config.FriendsRateLimiter;
 import com.expensio.backend.splits.config.SplitsProperties;
 import com.expensio.backend.splits.domain.*;
@@ -18,6 +19,7 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 
@@ -253,6 +255,16 @@ public class SplitPaymentService {
             UUID friendId,
             FriendSettleUpRequest request,
             String idempotencyKey) {
+        return settleWithFriend(userId, friendId, request, idempotencyKey, BudgetPace.USER_ZONE);
+    }
+
+    @Transactional
+    public SplitPaymentDto settleWithFriend(
+            UUID userId,
+            UUID friendId,
+            FriendSettleUpRequest request,
+            String idempotencyKey,
+            ZoneId userZone) {
         rateLimiter.checkAndConsume("split_mutation", userId.toString(), properties.getMutationsPerMinute(), 60);
 
         if (friendId == null || userId.equals(friendId)) {
@@ -319,7 +331,7 @@ public class SplitPaymentService {
                 request.note(),
                 null
         );
-        payment.setPaymentDate(request.paymentDate() != null ? request.paymentDate() : LocalDate.now(clock));
+        payment.setPaymentDate(request.paymentDate() != null ? request.paymentDate() : BudgetPace.today(clock, userZone));
         SplitPayment saved = paymentRepository.saveAndFlush(payment);
 
         if (normalizedKey != null) {

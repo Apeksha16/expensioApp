@@ -229,6 +229,22 @@ class ExpensesReadServiceAndControllerTest {
                 .andExpect(jsonPath("$.splitTypes.length()").value(2));
     }
 
+    @Test
+    @DisplayName("GET /v1/expenses/categories for a previous month returns only recurring (carryForward) categories")
+    void categoriesForPreviousMonth_ReturnsRecurringOnly() throws Exception {
+        Budget recurringTravel = new Budget(USER_A, "Travel", "travel", "travel", 250_000L, "INR",
+                BudgetSource.INCOME, 11, 2026, true, null);
+        recurringTravel.setId(UUID.randomUUID());
+        budgets.add(recurringTravel);
+
+        // Month 2026-10 is before fixedClock (2026-11). Only recurring Travel should appear (not Food or Others).
+        mockMvc.perform(get("/v1/expenses/categories").param("month", "2026-10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.categories.length()").value(1))
+                .andExpect(jsonPath("$.categories[0].categoryId").value("travel"))
+                .andExpect(jsonPath("$.categories[0].name").value("Travel"));
+    }
+
     private Expense seedExpense(
             UUID creatorUserId,
             String name,
@@ -339,6 +355,14 @@ class ExpensesReadServiceAndControllerTest {
                         int month = (Integer) args[2];
                         return budgets.stream()
                                 .filter(b -> b.getUserId().equals(uid) && b.getYear() == year && b.getMonth() == month)
+                                .toList();
+                    }
+                    if ("findByUserIdAndCarryForwardTrueOrderByYearDescMonthDescCreatedAtAscIdAsc".equals(method.getName())) {
+                        UUID uid = (UUID) args[0];
+                        return budgets.stream()
+                                .filter(b -> b.getUserId().equals(uid) && b.isCarryForward())
+                                .sorted(Comparator.comparingInt(Budget::getYear).reversed()
+                                        .thenComparing(Comparator.comparingInt(Budget::getMonth).reversed()))
                                 .toList();
                     }
                     throw new UnsupportedOperationException("Unimplemented BudgetRepository method: " + method.getName());

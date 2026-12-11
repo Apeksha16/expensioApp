@@ -3,27 +3,11 @@ import { useFocusEffect } from '@react-navigation/native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Animated as RNAnimated,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  useWindowDimensions,
-  View,
-} from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { useKeyboardState } from 'react-native-keyboard-controller';
+import { Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, {
   Easing,
   Extrapolation,
   FadeIn,
-  FadeInDown,
-  FadeOut,
   interpolate,
   LinearTransition,
   ReduceMotion,
@@ -37,199 +21,31 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { authColors, authSpacing, authType, fontFamilies } from '../../auth/tokens';
-import { Field } from '../../components/auth/Field';
-import { PrimaryButton as AuthPrimaryButton } from '../../components/auth/PrimaryButton';
-import { BottomSheet } from '../../components/BottomSheet';
 import { EmptyState } from '../../components/EmptyState';
-import { PrimaryButton } from '../../components/PrimaryButton';
-import { AMOUNT_REEL_DURATION_MS, RollingCurrency } from '../../components/RollingCurrency';
-import { ShimmerBone, ShimmerGroup } from '../../components/Skeleton';
-import { FRIENDS_CONFIG } from '../../config/friendsConfig';
+import { ScreenStatusBar } from '../../components/ScreenStatusBar';
 import { useApp } from '../../context/AppContext';
 import type { MainTabParamList } from '../../navigation/MainTabs';
 import { expensesApi } from '../../services/api/expensesApi';
-import { refreshBudgetAlerts } from '../../services/budgetAlertRefresh';
 import { colors, radius, shadows, spacing, typography } from '../../theme';
-import type { ExpenseCategory, ExpenseDraft, ExpenseItem, ExpenseSummary, PaymentMode, SplitType } from '../../types/expenses';
-import { formatINR, formatINRInput, parseINRInput } from '../../utils/format';
-import { BudgetIconChoice } from '../budgets/BudgetIconChoice';
-import { budgetIconName } from '../budgets/budgetIcons';
+import type { ExpenseItem, ExpenseSummary } from '../../types/expenses';
+import { triggerLightHaptic } from '../../utils/haptics';
+import { DeleteExpenseSheet } from './DeleteExpenseSheet';
+import { ExpenseEditorSheet } from './ExpenseEditorSheet';
+import { ExpenseRowCard, ExpenseRowSkeleton, ExpensesListSkeleton } from './ExpenseRowCard';
+import { ExpenseSummaryCard } from './ExpenseSummaryCard';
+import { type ExpenseSeed, groupExpensesByDate, MONTHS, shiftMonth } from './expenseFormat';
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const MODES: { id: PaymentMode; label: string }[] = [
-  { id: 'CASH', label: 'Cash' },
-  { id: 'DEBIT_CARD', label: 'Debit card' },
-  { id: 'CREDIT_CARD', label: 'Credit card' },
-];
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ICON_FADE = 28;
 const SCROLL_FADE = 36;
-const amountShift = LinearTransition.duration(220).easing(Easing.out(Easing.cubic)).reduceMotion(ReduceMotion.System);
-const amountErrorIn = FadeInDown.duration(220).reduceMotion(ReduceMotion.System);
-const amountErrorOut = FadeOut.duration(160).reduceMotion(ReduceMotion.System);
-const cursorIn = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
-const cursorOut = FadeOut.duration(140).reduceMotion(ReduceMotion.System);
-const digitIn = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
-const digitOut = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
-const shimmerIn = FadeIn.duration(220).reduceMotion(ReduceMotion.System);
-const shimmerOut = FadeOut.duration(200).reduceMotion(ReduceMotion.System);
-const pageIn = FadeInDown.duration(340).reduceMotion(ReduceMotion.System);
-const pageShift = LinearTransition.duration(320).reduceMotion(ReduceMotion.System);
+const shimmerIn = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
+const contentIn = FadeIn.duration(220).easing(Easing.out(Easing.cubic)).reduceMotion(ReduceMotion.System);
+const listShift = LinearTransition.duration(240).easing(Easing.out(Easing.cubic)).reduceMotion(ReduceMotion.System);
 
 type Props = BottomTabScreenProps<MainTabParamList, 'Add'>;
 
-interface ExpenseSeed {
-  name: string;
-  amountText: string;
-  paymentMode: PaymentMode;
-  categoryId: string;
-  date: string;
-  splitOn: boolean;
-  splitType: SplitType;
-  friendIds: string[];
-  shares: Record<string, string>;
-}
-
-function shiftMonth(month: number, year: number, delta: number) {
-  const date = new Date(year, month - 1 + delta, 1);
-  return { month: date.getMonth() + 1, year: date.getFullYear() };
-}
-
-function isoDate(date: Date) {
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${date.getFullYear()}-${month}-${day}`;
-}
-
-function todayIso() {
-  return isoDate(new Date());
-}
-
-function shiftDay(value: string, delta: number) {
-  const [year, month, day] = value.split('-').map(Number);
-  return isoDate(new Date(year, month - 1, day + delta));
-}
-
-function clampDate(value: string) {
-  const today = todayIso();
-  return value > today ? today : value;
-}
-
-function defaultDate(month: number, year: number) {
-  const today = new Date();
-  if (today.getFullYear() === year && today.getMonth() + 1 === month) return todayIso();
-  const last = new Date(year, month, 0);
-  return clampDate(isoDate(last));
-}
-
-function formatDay(value: string) {
-  const today = todayIso();
-  if (value === today) return 'Today';
-  if (value === shiftDay(today, -1)) return 'Yesterday';
-  const [year, month, day] = value.split('-').map(Number);
-  if (!year || !month || !day) return value;
-  return new Date(year, month - 1, day).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-}
-
-function modeLabel(mode: PaymentMode) {
-  return MODES.find((item) => item.id === mode)?.label ?? 'Cash';
-}
-
-function newKey() {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
-    const random = Math.floor(Math.random() * 16);
-    const value = char === 'x' ? random : (random & 0x3) | 0x8;
-    return value.toString(16);
-  });
-}
-
-function equalShare(amount: number, index: number, count: number) {
-  if (count <= 0) return 0;
-  const minor = Math.round(amount * 100);
-  const base = Math.floor(minor / count);
-  const extra = index < (minor % count) ? 1 : 0;
-  return (base + extra) / 100;
-}
-
-function ExpenseAmountField({
-  value,
-  error,
-  onChangeValue,
-}: {
-  value: number;
-  error?: string;
-  onChangeValue: (value: number) => void;
-}) {
-  const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
-  const [focused, setFocused] = useState(false);
-  const cursorOpacity = useRef(new RNAnimated.Value(0)).current;
-  const display = value > 0 ? formatINRInput(String(value)) : '';
-
-  useEffect(() => {
-    if (!focused) {
-      cursorOpacity.setValue(0);
-      return;
-    }
-    cursorOpacity.setValue(1);
-    const animation = RNAnimated.loop(
-      RNAnimated.sequence([
-        RNAnimated.delay(450),
-        RNAnimated.timing(cursorOpacity, { toValue: 0, duration: 350, useNativeDriver: true }),
-        RNAnimated.timing(cursorOpacity, { toValue: 1, duration: 350, useNativeDriver: true }),
-      ]),
-    );
-    animation.start();
-    return () => animation.stop();
-  }, [cursorOpacity, focused]);
-
-  return (
-    <Animated.View layout={amountShift} style={styles.formField}>
-      <Text style={styles.formLabel}>Amount</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="Amount input field" onPress={() => inputRef.current?.focus()} style={styles.amountStage}>
-        <Animated.View layout={amountShift} style={styles.amountCluster}>
-          <Text style={styles.amountCurrency}>₹</Text>
-          {(display || '0').split('').map((char, index) => (
-            <Animated.Text
-              key={`${index}-${char}`}
-              entering={digitIn}
-              exiting={digitOut}
-              style={[styles.amountFigure, display ? styles.amountFigureValue : styles.amountFigurePlaceholder]}
-            >
-              {char}
-            </Animated.Text>
-          ))}
-          {focused ? (
-            <Animated.View entering={cursorIn} exiting={cursorOut}>
-              <RNAnimated.View style={[styles.amountCursor, { opacity: cursorOpacity }]} />
-            </Animated.View>
-          ) : null}
-        </Animated.View>
-        <TextInput
-          ref={inputRef}
-          value={display}
-          onChangeText={(text) => onChangeValue(parseINRInput(text))}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          keyboardType="number-pad"
-          caretHidden
-          selectTextOnFocus={false}
-          autoCorrect={false}
-          spellCheck={false}
-          style={styles.amountHiddenInput}
-          textAlign="center"
-        />
-      </Pressable>
-      {error ? (
-        <Animated.Text entering={amountErrorIn} exiting={amountErrorOut} style={styles.amountError}>{error}</Animated.Text>
-      ) : null}
-    </Animated.View>
-  );
-}
-
 export function ExpensesScreen({ navigation, route }: Props) {
   const insets = useSafeAreaInsets();
-  const { showToast, profile, friends } = useApp();
+  const { width: windowWidth } = useWindowDimensions();
+  const { showToast } = useApp();
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
@@ -258,16 +74,22 @@ export function ExpensesScreen({ navigation, route }: Props) {
   hasMoreRef.current = hasMore;
   resumeRef.current = resume;
 
-  const load = useCallback(async (mode: 'initial' | 'refresh' | 'silent' = 'initial') => {
+  const load = useCallback(async (mode: 'initial' | 'refresh' | 'silent' = 'initial', minDelayMs = 0) => {
     const generation = ++loadGenerationRef.current;
     const requestedMonth = monthRef.current;
     const requestedYear = yearRef.current;
     if (mode === 'refresh') setRefreshing(true);
     else if (mode === 'initial') setLoading(true);
     try {
-      const [nextSummary, page] = await Promise.all([
-        expensesApi.summary(requestedMonth, requestedYear),
-        expensesApi.list(requestedMonth, requestedYear),
+      const delayPromise = minDelayMs > 0
+        ? new Promise<void>((resolve) => setTimeout(resolve, minDelayMs))
+        : Promise.resolve();
+      const [[nextSummary, page]] = await Promise.all([
+        Promise.all([
+          expensesApi.summary(requestedMonth, requestedYear),
+          expensesApi.list(requestedMonth, requestedYear),
+        ]),
+        delayPromise,
       ]);
       if (generation !== loadGenerationRef.current) return;
       if (monthRef.current !== requestedMonth || yearRef.current !== requestedYear) return;
@@ -341,6 +163,7 @@ export function ExpensesScreen({ navigation, route }: Props) {
   const sliding = useSharedValue(false);
   const prevScale = useSharedValue(1);
   const nextScale = useSharedValue(1);
+  const openRowId = useSharedValue<string | null>(null);
   const enterDirectionRef = useRef<1 | -1 | 0>(0);
 
   const applyMonth = useCallback((delta: number) => {
@@ -349,6 +172,7 @@ export function ExpensesScreen({ navigation, route }: Props) {
     yearRef.current = next.year;
     loadGenerationRef.current += 1;
     enterDirectionRef.current = delta > 0 ? 1 : -1;
+    openRowId.value = null;
     setItems([]);
     setSummary(null);
     setCursor(null);
@@ -357,7 +181,7 @@ export function ExpensesScreen({ navigation, route }: Props) {
     setLoading(true);
     setMonth(next.month);
     setYear(next.year);
-  }, []);
+  }, [openRowId]);
 
   const beginEnter = useCallback((direction: 1 | -1) => {
     'worklet';
@@ -396,35 +220,20 @@ export function ExpensesScreen({ navigation, route }: Props) {
     );
   }, [applyMonth, nextScale, pageWidth, prevScale, sliding, translateX]);
 
-  const monthGesture = useMemo(() => Gesture.Pan()
-    .activeOffsetX([-18, 18])
-    .failOffsetY([-14, 14])
-    .onUpdate((event) => {
-      if (sliding.value) return;
-      const width = Math.max(pageWidth.value, 1);
-      let next = event.translationX;
-      if (next > width) next = width + (next - width) * 0.18;
-      if (next < -width) next = -width + (next + width) * 0.18;
-      translateX.value = next;
-    })
-    .onEnd((event) => {
-      if (sliding.value) return;
-      const width = Math.max(pageWidth.value, 1);
-      const goNext = event.translationX < -width * 0.22 || event.velocityX < -700;
-      const goPrev = event.translationX > width * 0.22 || event.velocityX > 700;
-      if (goNext) finishSlide(1);
-      else if (goPrev) finishSlide(-1);
-      else translateX.value = withSpring(0, { damping: 22, stiffness: 240, mass: 0.7 });
-    }), [finishSlide, pageWidth, sliding, translateX]);
-
   const pageStyle = useAnimatedStyle(() => ({ transform: [{ translateX: translateX.value }] }));
   const labelStyle = useAnimatedStyle(() => {
     const width = Math.max(pageWidth.value, 1);
     const progress = translateX.value / width;
-    return { opacity: 1 - Math.min(Math.abs(progress), 1) * 0.55, transform: [{ translateX: progress * 48 }] };
+    return {
+      opacity: 1 - Math.min(Math.abs(progress), 1) * 0.55,
+      transform: [{ translateX: progress * 48 }],
+    };
   });
   const prevBtnStyle = useAnimatedStyle(() => ({ transform: [{ scale: prevScale.value }] }));
   const nextBtnStyle = useAnimatedStyle(() => ({ transform: [{ scale: nextScale.value }] }));
+  const fabScale = useSharedValue(1);
+  const fabStyle = useAnimatedStyle(() => ({ transform: [{ scale: fabScale.value }] }));
+
   const scrollY = useSharedValue(0);
   const scrollSpan = useSharedValue(0);
   const onPageScroll = useAnimatedScrollHandler({
@@ -435,97 +244,145 @@ export function ExpensesScreen({ navigation, route }: Props) {
       if (distance < 320) runOnJS(loadMore)();
     },
   });
-  const topFadeStyle = useAnimatedStyle(() => ({ opacity: interpolate(scrollY.value, [0, 20], [0, 1], Extrapolation.CLAMP) }));
+  const topFadeStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(scrollY.value, [0, 20], [0, 1], Extrapolation.CLAMP),
+  }));
   const bottomFadeStyle = useAnimatedStyle(() => ({
     opacity: interpolate(scrollSpan.value - scrollY.value, [0, 20], [0, 1], Extrapolation.CLAMP),
   }));
 
-  const average = summary && summary.count > 0 ? summary.total / summary.count : 0;
+  const dateGroups = useMemo(() => groupExpensesByDate(items), [items]);
+  const showSkeleton = loading && !summary;
+  const topCardWidth = Math.max(120, Math.floor((windowWidth - spacing.lg * 2 - spacing.sm) / 2));
+  const topCardSize = { width: topCardWidth, height: 106 };
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + spacing.sm }]}>
+      <ScreenStatusBar surface="light" />
       <View style={styles.header}>
-        <View style={styles.titleRow}>
-          <Text style={styles.title}>Expenses</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Add expense" onPress={() => { setResume(null); setEditor('new'); }} style={styles.addBtn}>
-            <Ionicons name="add" size={26} color={colors.textInverse} />
-          </Pressable>
-        </View>
+        <Text style={styles.title}>Expenses</Text>
       </View>
 
-      <GestureDetector gesture={monthGesture}>
-        <View style={styles.pager} onLayout={(event) => { pageWidth.value = event.nativeEvent.layout.width; }}>
-          <View style={styles.monthBar}>
-            <Animated.View style={prevBtnStyle}>
-              <Pressable accessibilityRole="button" accessibilityLabel="Previous month" onPress={() => runOnUI(finishSlide)(-1)} style={styles.monthBtn}>
-                <Ionicons name="chevron-back" size={20} color={colors.accentDark} />
-              </Pressable>
-            </Animated.View>
-            <View style={styles.monthLabelWrap}>
-              <Animated.Text style={[styles.monthLabel, labelStyle]}>{MONTHS[month - 1]} {year}</Animated.Text>
+      <View style={styles.pager} onLayout={(event) => { pageWidth.value = event.nativeEvent.layout.width; }}>
+          <View style={styles.topRow}>
+            {showSkeleton || summary ? (
+              <View style={[styles.summaryHalf, topCardSize]}>
+                <ExpenseSummaryCard summary={summary} />
+              </View>
+            ) : null}
+
+            <View style={[styles.monthBar, topCardSize]}>
+              <View style={styles.monthLabelWrap}>
+                <Animated.Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                  style={[styles.monthLabel, labelStyle]}
+                >
+                  {MONTHS[month - 1]} {year}
+                </Animated.Text>
+              </View>
+              <View style={styles.monthArrowsRow}>
+                <Animated.View style={prevBtnStyle}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Previous month"
+                    hitSlop={6}
+                    onPress={() => runOnUI(finishSlide)(-1)}
+                    style={styles.monthBtn}
+                  >
+                    <Ionicons name="chevron-back" size={18} color={colors.accentDark} />
+                  </Pressable>
+                </Animated.View>
+                <Animated.View style={nextBtnStyle}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Next month"
+                    hitSlop={6}
+                    onPress={() => runOnUI(finishSlide)(1)}
+                    style={styles.monthBtn}
+                  >
+                    <Ionicons name="chevron-forward" size={18} color={colors.accentDark} />
+                  </Pressable>
+                </Animated.View>
+              </View>
             </View>
-            <Animated.View style={nextBtnStyle}>
-              <Pressable accessibilityRole="button" accessibilityLabel="Next month" onPress={() => runOnUI(finishSlide)(1)} style={styles.monthBtn}>
-                <Ionicons name="chevron-forward" size={20} color={colors.accentDark} />
-              </Pressable>
-            </Animated.View>
           </View>
 
           <Animated.View style={[styles.page, pageStyle]}>
             <Animated.ScrollView
-              contentContainerStyle={[styles.content, { paddingBottom: spacing.xl }]}
+              contentContainerStyle={[styles.content, styles.contentWithFab]}
               keyboardShouldPersistTaps="handled"
               refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load('refresh')} tintColor={colors.accent} />}
               showsVerticalScrollIndicator={false}
               scrollEventThrottle={16}
               onScroll={onPageScroll}
             >
-              {error ? (
-                <Pressable accessibilityRole="button" onPress={() => void load('initial')}>
-                  <Text style={styles.error}>{error} Tap to try again.</Text>
-                </Pressable>
-              ) : null}
-              <Animated.View layout={pageShift}>
-                {loading && items.length === 0 ? (
-                  <Animated.View key="expenses-shimmer" entering={shimmerIn} exiting={shimmerOut}>
-                    <ExpensesMonthSkeleton />
-                  </Animated.View>
-                ) : (
-                  <Animated.View key={`expenses-${month}-${year}`} entering={pageIn} style={styles.stack}>
-                    {summary ? (
-                      <View style={styles.summary}>
-                        <SummaryCell label="Spent" value={summary.total} />
-                        <View style={styles.summaryRule} />
-                        <View style={styles.summaryCell}>
-                          <Text style={styles.summaryLabel}>Entries</Text>
-                          <Text style={styles.summaryCount}>{summary.count}</Text>
-                        </View>
-                        <View style={styles.summaryRule} />
-                        <SummaryCell label="Average" value={average} />
-                      </View>
-                    ) : null}
+              {!loading && !summary && error ? (
+                <Animated.View entering={contentIn}>
+                  <EmptyState
+                    icon="cloud-offline-outline"
+                    title="Couldn't load expenses"
+                    description={error}
+                    ctaLabel="Try again"
+                    onCtaPress={() => void load('initial')}
+                  />
+                </Animated.View>
+              ) : showSkeleton || summary ? (
+                <View style={styles.stack}>
+                  {loading && items.length === 0 ? (
+                    <Animated.View key="expenses-shimmer" entering={shimmerIn}>
+                      <ExpensesListSkeleton />
+                    </Animated.View>
+                  ) : (
+                    <Animated.View
+                      key={`expenses-${month}-${year}`}
+                      entering={contentIn}
+                      layout={listShift}
+                      style={styles.stack}
+                    >
+                      {error && items.length > 0 ? (
+                        <Pressable accessibilityRole="button" onPress={() => void load('initial')}>
+                          <Text style={styles.error}>{error} Tap to try again.</Text>
+                        </Pressable>
+                      ) : null}
 
-                    <Section title="This month" icon="receipt-outline" />
-                    {items.length === 0 ? (
-                      <EmptyState
-                        icon="receipt-outline"
-                        title="No expenses this month"
-                        description="Add one and it will use the icon from your budget."
-                      />
-                    ) : items.map((item) => (
-                      <ExpenseRow
-                        key={item.id}
-                        item={item}
-                        onPress={() => setEditor(item)}
-                        onDelete={() => { if (item.canDelete) setPendingDelete(item); }}
-                      />
-                    ))}
-                    {loadingMore ? <ActivityIndicator color={colors.accent} /> : null}
-                    {!hasMore && items.length > 0 ? <Text style={styles.endNote}>That's everything this month.</Text> : null}
-                  </Animated.View>
-                )}
-              </Animated.View>
+                      {items.length === 0 ? (
+                        <EmptyState
+                          icon="receipt-outline"
+                          title="No expenses this month"
+                          description="Add one and it will use the icon from your budget."
+                        />
+                      ) : (
+                        dateGroups.map((group) => (
+                          <View key={group.date} style={styles.dateGroup}>
+                            <Text style={styles.dateHeading}>{group.label}</Text>
+                            <View style={styles.groupRows}>
+                              {group.items.map((item, idx) => (
+                                <ExpenseRowCard
+                                  key={item.id}
+                                  item={item}
+                                  index={idx}
+                                  openRowId={openRowId}
+                                  onOpen={() => setEditor(item)}
+                                  onEdit={() => setEditor(item)}
+                                  onDelete={() => {
+                                    if (item.canDelete) setPendingDelete(item);
+                                  }}
+                                />
+                              ))}
+                            </View>
+                          </View>
+                        ))
+                      )}
+
+                      {loadingMore ? <ExpenseRowSkeleton /> : null}
+                    </Animated.View>
+                  )}
+                </View>
+              ) : null}
             </Animated.ScrollView>
+
             <Animated.View pointerEvents="none" style={[styles.scrollFade, styles.scrollFadeTop, topFadeStyle]}>
               <LinearGradient colors={[colors.background, colors.backgroundTransparent]} style={styles.scrollFadeFill} />
             </Animated.View>
@@ -534,7 +391,28 @@ export function ExpensesScreen({ navigation, route }: Props) {
             </Animated.View>
           </Animated.View>
         </View>
-      </GestureDetector>
+
+      <Animated.View style={[styles.fabWrap, fabStyle]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Add expense"
+          onPressIn={() => {
+            fabScale.value = withSpring(0.92, { damping: 18, stiffness: 320, reduceMotion: ReduceMotion.System });
+          }}
+          onPressOut={() => {
+            fabScale.value = withSpring(1, { damping: 16, stiffness: 280, reduceMotion: ReduceMotion.System });
+          }}
+          onPress={() => {
+            triggerLightHaptic();
+            openRowId.value = null;
+            setResume(null);
+            setEditor('new');
+          }}
+          style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+        >
+          <Ionicons name="add" size={28} color={colors.textInverse} />
+        </Pressable>
+      </Animated.View>
 
       <ExpenseEditorSheet
         visible={editor !== null}
@@ -542,38 +420,41 @@ export function ExpensesScreen({ navigation, route }: Props) {
         month={month}
         year={year}
         resume={editor === 'new' ? resume : null}
-        selfId={profile?.id && UUID_RE.test(profile.id) ? profile.id : ''}
-        friends={friends.filter((friend) => !friend.isGuest && UUID_RE.test(friend.id))}
-        onClose={() => { setEditor(null); setResume(null); }}
-        onOpenBudgets={() => { setEditor(null); navigation.navigate('Budgets'); }}
+        onClose={() => {
+          setEditor(null);
+          setResume(null);
+        }}
+        onOpenBudgets={() => {
+          setEditor(null);
+          navigation.navigate('Budgets');
+        }}
         onLeaveForBudgets={(seed) => {
           setResume(seed);
           setEditor(null);
           navigation.navigate('Budgets');
         }}
-        onOpenFriends={FRIENDS_CONFIG.FRIENDS_ENABLED ? () => navigation.navigate('Friends') : undefined}
         onSaved={async (saved, message) => {
           const [savedYear, savedMonth] = saved.expenseDate.split('-').map(Number);
-          await load('silent');
+          const moved = savedYear !== year || savedMonth !== month;
           setEditor(null);
           setResume(null);
-          const moved = savedYear !== year || savedMonth !== month;
           showToast('success', moved ? `${message} It is in ${MONTHS[savedMonth - 1]} ${savedYear}.` : message);
+          void load('silent', 260);
         }}
       />
 
       <DeleteExpenseSheet
         expense={pendingDelete}
         onClose={() => setPendingDelete(null)}
-        onDeleted={async () => {
+        onDeleted={() => {
           const removed = pendingDelete;
           if (removed) {
             setItems((current) => current.filter((item) => item.id !== removed.id));
-            setSummary((current) => current ? {
+            setSummary((current) => (current ? {
               ...current,
               total: Math.max(0, current.total - removed.userShare),
               count: Math.max(0, current.count - 1),
-            } : current);
+            } : current));
           }
           setPendingDelete(null);
           showToast('success', removed?.isSplit ? 'Expense deleted for everyone in the split.' : 'Expense deleted.');
@@ -584,566 +465,76 @@ export function ExpensesScreen({ navigation, route }: Props) {
   );
 }
 
-function ExpensesMonthSkeleton() {
-  return (
-    <ShimmerGroup style={styles.skeleton}>
-      <View accessibilityLabel="Loading expenses" style={styles.summary}>
-        <View style={styles.summaryCell}><ShimmerBone tone="dark" width="70%" height={10} /><ShimmerBone tone="dark" width="84%" height={16} style={styles.skeletonGap} /></View>
-        <View style={styles.summaryRule} />
-        <View style={styles.summaryCell}><ShimmerBone tone="dark" width="62%" height={10} /><ShimmerBone tone="dark" width="46%" height={16} style={styles.skeletonGap} /></View>
-        <View style={styles.summaryRule} />
-        <View style={styles.summaryCell}><ShimmerBone tone="dark" width="50%" height={10} /><ShimmerBone tone="dark" width="80%" height={16} style={styles.skeletonGap} /></View>
-      </View>
-      <ShimmerBone width={120} height={16} borderRadius={radius.xs} />
-      <ExpenseRowSkeleton />
-      <ExpenseRowSkeleton />
-      <ExpenseRowSkeleton />
-    </ShimmerGroup>
-  );
-}
-
-function ExpenseRowSkeleton() {
-  return (
-    <View style={styles.row}>
-      <ShimmerBone width={46} height={46} borderRadius={16} />
-      <View style={styles.rowBody}>
-        <ShimmerBone width="58%" height={14} />
-        <ShimmerBone width="72%" height={11} style={styles.skeletonGap} />
-      </View>
-      <ShimmerBone width={52} height={12} />
-    </View>
-  );
-}
-
-function Section({ title, icon }: { title: string; icon: React.ComponentProps<typeof Ionicons>['name'] }) {
-  return (
-    <View style={styles.section}>
-      <Ionicons name={icon} size={16} color={colors.accentDark} />
-      <Text style={styles.sectionTitle}>{title}</Text>
-    </View>
-  );
-}
-
-function SummaryCell({ label, value }: { label: string; value: number }) {
-  return (
-    <View style={styles.summaryCell}>
-      <Text style={styles.summaryLabel}>{label}</Text>
-      <RollingCurrency key={value} finalAmount={value} durationMs={AMOUNT_REEL_DURATION_MS} fadeColor={colors.accentDark} style={styles.summaryAmount} />
-    </View>
-  );
-}
-
-function ExpenseRow({ item, onPress, onDelete }: { item: ExpenseItem; onPress: () => void; onDelete: () => void }) {
-  const meta = [
-    modeLabel(item.paymentMode),
-    formatDay(item.expenseDate),
-    item.isSplit ? `Your share ${formatINR(item.userShare)}` : '',
-    item.isSplit && !item.canEdit && item.creatorName ? `From ${item.creatorName}` : '',
-  ].filter(Boolean).join(' · ');
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress} onLongPress={onDelete} style={styles.row}>
-      <View style={styles.rowIcon}>
-        <Ionicons name={budgetIconName(item.categoryId || item.iconId)} size={20} color={colors.accent} />
-      </View>
-      <View style={styles.rowBody}>
-        <Text style={styles.rowName} numberOfLines={1}>{item.name}</Text>
-        <Text style={styles.rowMeta} numberOfLines={1}>{meta}</Text>
-      </View>
-      <View style={styles.rowEnd}>
-        <Text style={styles.rowAmount}>{formatINR(item.isSplit ? item.userShare : item.amount)}</Text>
-        {item.isSplit ? <Text style={styles.splitBadge}>Split</Text> : null}
-      </View>
-    </Pressable>
-  );
-}
-
-function ExpenseEditorSheet({
-  visible, expense, month, year, resume, selfId, friends, onClose, onLeaveForBudgets, onOpenBudgets, onOpenFriends, onSaved,
-}: {
-  visible: boolean;
-  expense: ExpenseItem | null;
-  month: number;
-  year: number;
-  resume: ExpenseSeed | null;
-  selfId: string;
-  friends: { id: string; name: string }[];
-  onClose: () => void;
-  onLeaveForBudgets: (seed: ExpenseSeed) => void;
-  onOpenBudgets: () => void;
-  onOpenFriends?: () => void;
-  onSaved: (saved: ExpenseItem, message: string) => Promise<void>;
-}) {
-  const { height: windowHeight } = useWindowDimensions();
-  const keyboardOpen = useKeyboardState((state) => state.isVisible);
-  const [name, setName] = useState('');
-  const [amountText, setAmountText] = useState('');
-  const [paymentMode, setPaymentMode] = useState<PaymentMode>('CASH');
-  const [categoryId, setCategoryId] = useState('others');
-  const [date, setDate] = useState(todayIso());
-  const [categories, setCategories] = useState<ExpenseCategory[]>([]);
-  const [categoryError, setCategoryError] = useState('');
-  const [splitOn, setSplitOn] = useState(false);
-  const [splitType, setSplitType] = useState<SplitType>('EQUAL');
-  const [friendIds, setFriendIds] = useState<string[]>([]);
-  const [shares, setShares] = useState<Record<string, string>>({});
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const idempotencyKey = useRef(newKey());
-
-  useEffect(() => {
-    if (!visible) return;
-    idempotencyKey.current = newKey();
-    if (expense) {
-      setName(expense.name);
-      setAmountText(formatINRInput(String(Math.round(expense.amount))));
-      setPaymentMode(expense.paymentMode);
-      setCategoryId(expense.categoryId);
-      setDate(clampDate(expense.expenseDate || todayIso()));
-      setSplitOn(expense.isSplit);
-      setSplitType('EQUAL');
-      const others = expense.participants.filter((person) => person.userId !== selfId).map((person) => person.userId);
-      setFriendIds(others);
-      const nextShares: Record<string, string> = {};
-      for (const person of expense.participants) {
-        nextShares[person.userId] = String(Math.round(person.share));
-      }
-      setShares(nextShares);
-    } else if (resume) {
-      setName(resume.name);
-      setAmountText(resume.amountText);
-      setPaymentMode(resume.paymentMode);
-      setCategoryId(resume.categoryId);
-      setDate(clampDate(resume.date));
-      setSplitOn(resume.splitOn);
-      setSplitType(resume.splitType);
-      setFriendIds(resume.friendIds);
-      setShares(resume.shares);
-    } else {
-      setName('');
-      setAmountText('');
-      setPaymentMode('CASH');
-      setCategoryId('others');
-      setDate(defaultDate(month, year));
-      setSplitOn(false);
-      setSplitType('EQUAL');
-      setFriendIds([]);
-      setShares({});
-    }
-    setError('');
-  }, [expense, month, resume, selfId, visible, year]);
-
-  const dateMonth = Number(date.slice(5, 7));
-  const dateYear = Number(date.slice(0, 4));
-  useEffect(() => {
-    if (!visible || !dateYear || !dateMonth) return;
-    let cancelled = false;
-    setCategoryError('');
-    expensesApi.categories(dateMonth, dateYear)
-      .then((rows) => {
-        if (cancelled) return;
-        const next = rows.length > 0 ? rows : [{ categoryId: 'others', name: 'Others', iconId: 'others', systemManaged: true }];
-        setCategories(next);
-        setCategoryId((current) => next.some((item) => item.categoryId === current) ? current : (next.find((item) => !item.systemManaged)?.categoryId ?? next[0].categoryId));
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setCategoryError(err instanceof Error ? err.message : 'Unable to load categories.');
-      });
-    return () => { cancelled = true; };
-  }, [dateMonth, dateYear, visible]);
-
-  const iconScrollX = useSharedValue(0);
-  const iconViewW = useSharedValue(0);
-  const iconContentW = useSharedValue(0);
-  const onIconScroll = useAnimatedScrollHandler({
-    onScroll: (event) => { iconScrollX.value = event.contentOffset.x; },
-  });
-  const iconFadeLeft = useAnimatedStyle(() => {
-    const overflow = iconContentW.value - iconViewW.value;
-    return { opacity: overflow > 8 ? interpolate(iconScrollX.value, [0, 20], [0, 1], Extrapolation.CLAMP) : 0 };
-  });
-  const iconFadeRight = useAnimatedStyle(() => {
-    const overflow = iconContentW.value - iconViewW.value;
-    const remain = overflow - iconScrollX.value;
-    return { opacity: overflow > 8 ? interpolate(remain, [0, 20], [0, 1], Extrapolation.CLAMP) : 0 };
-  });
-
-  const amount = parseINRInput(amountText);
-  const cleanName = name.trim().replace(/\s+/g, ' ');
-  const people = splitOn && selfId ? [selfId, ...friendIds.filter((id) => id !== selfId)] : [];
-  const exactTotal = people.reduce((sum, id) => sum + parseINRInput(shares[id] ?? ''), 0);
-  const splitReady = !splitOn || (people.length >= 2 && (splitType === 'EQUAL' || exactTotal === amount));
-  const onlyOthers = categories.length > 0 && categories.every((item) => item.systemManaged);
-  const readOnly = expense != null && !expense.canEdit;
-  const blocked = readOnly || cleanName.length === 0 || cleanName.length > 120 || amount <= 0 || !categoryId || !splitReady || date > todayIso();
-  const originalFriends = expense?.participants.filter((person) => person.userId !== selfId).map((person) => person.userId) ?? [];
-  const unchanged = expense != null
-    && cleanName === expense.name.trim().replace(/\s+/g, ' ')
-    && amount === Math.round(expense.amount)
-    && paymentMode === expense.paymentMode
-    && categoryId === expense.categoryId
-    && date === expense.expenseDate
-    && splitOn === expense.isSplit
-    && splitType === 'EQUAL'
-    && friendIds.slice().sort().join() === originalFriends.slice().sort().join();
-
-  const save = async () => {
-    if (saving || blocked || unchanged) return;
-    const draft: ExpenseDraft = {
-      name: cleanName,
-      amount,
-      paymentMode,
-      categoryId,
-      expenseDate: date,
-      version: expense?.version,
-      split: splitOn ? {
-        splitType,
-        participants: people.map((userId) => ({ userId, share: parseINRInput(shares[userId] ?? '') })),
-      } : null,
-    };
-    setSaving(true);
-    setError('');
-    try {
-      const saved = expense
-        ? await expensesApi.update(expense.id, draft)
-        : await expensesApi.create(draft, idempotencyKey.current);
-      refreshBudgetAlerts();
-      await onSaved(saved, expense ? 'Expense updated.' : 'Expense added.');
-    } catch (err) {
-      idempotencyKey.current = newKey();
-      setError(err instanceof Error ? err.message : 'Unable to save this expense.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const seed = (): ExpenseSeed => ({ name, amountText, paymentMode, categoryId, date, splitOn, splitType, friendIds, shares });
-
-  return (
-    <BottomSheet visible={visible} onClose={saving ? () => {} : onClose} accessibilityLabel={readOnly ? 'Expense details' : 'Expense form'}>
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        style={keyboardOpen ? styles.sheetScrollOpen : { maxHeight: windowHeight * 0.75 }}
-        contentContainerStyle={styles.sheet}
-      >
-        <View style={styles.formTop}>
-          <View style={styles.formTitleBlock}>
-            <Text style={styles.formTitle}>{readOnly ? 'Expense' : expense ? 'Edit expense' : 'Add expense'}</Text>
-            <View style={styles.monthPill}>
-              <Ionicons name="calendar-outline" size={14} color={colors.accent} />
-              <Text style={styles.monthPillText}>{formatDay(date)}</Text>
-            </View>
-          </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close" disabled={saving} onPress={onClose} style={styles.closeBtn}>
-            <Ionicons name="close" size={20} color={colors.surprise} />
-          </Pressable>
-        </View>
-
-        {readOnly ? (
-          <View style={styles.form}>
-            <Text style={styles.sheetSubtitle}>
-              {expense.creatorName ? `Only ${expense.creatorName} can change this.` : 'Only the person who added this can change it.'}
-              {expense.isSplit ? ` Your share is ${formatINR(expense.userShare)}.` : ''}
-            </Text>
-            <Text style={styles.rowName}>{expense.name}</Text>
-            <Text style={styles.rowMeta}>{modeLabel(expense.paymentMode)} · {formatDay(expense.expenseDate)} · {expense.categoryName}</Text>
-            <PrimaryButton title="Open budgets" variant="secondary" onPress={onOpenBudgets} />
-          </View>
-        ) : (
-          <View style={styles.form}>
-            <ExpenseAmountField value={amount} onChangeValue={(next) => setAmountText(next > 0 ? formatINRInput(String(next)) : '')} />
-            <Field label="Expense name" value={name} onChangeText={setName} maxLength={120} placeholder="Coffee, groceries..." autoCorrect={false} autoCapitalize="sentences" />
-
-            <View style={styles.formField}>
-              <Text style={styles.formLabel}>Payment</Text>
-              <View style={styles.choiceRow}>
-                {MODES.map((mode) => {
-                  const selected = paymentMode === mode.id;
-                  return (
-                    <Pressable key={mode.id} accessibilityRole="radio" accessibilityState={{ checked: selected }} onPress={() => setPaymentMode(mode.id)} style={[styles.modeChip, selected && styles.modeChipOn]}>
-                      <Text style={[styles.modeText, selected && styles.modeTextOn]}>{mode.label}</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-
-            <View style={styles.formField}>
-              <Text style={styles.formLabel}>Category</Text>
-              <View style={styles.iconScroller}>
-                <Animated.ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  onScroll={onIconScroll}
-                  scrollEventThrottle={16}
-                  onLayout={(event) => { iconViewW.value = event.nativeEvent.layout.width; }}
-                  onContentSizeChange={(width) => { iconContentW.value = width; }}
-                  contentContainerStyle={styles.iconRow}
-                >
-                  {categories.map((item) => (
-                    <BudgetIconChoice
-                      key={item.categoryId}
-                      id={item.categoryId}
-                      label={item.name}
-                      selected={categoryId === item.categoryId}
-                      onPress={() => setCategoryId(item.categoryId)}
-                    />
-                  ))}
-                </Animated.ScrollView>
-                <Animated.View pointerEvents="none" style={[styles.iconFade, styles.iconFadeLeft, iconFadeLeft]}>
-                  <LinearGradient colors={[colors.background, colors.backgroundTransparent]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.iconFadeFill} />
-                </Animated.View>
-                <Animated.View pointerEvents="none" style={[styles.iconFade, styles.iconFadeRight, iconFadeRight]}>
-                  <LinearGradient colors={[colors.backgroundTransparent, colors.background]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.iconFadeFill} />
-                </Animated.View>
-              </View>
-              {categoryError ? <Text style={styles.warn}>{categoryError}</Text> : null}
-              {onlyOthers ? (
-                <Pressable accessibilityRole="button" onPress={() => onLeaveForBudgets(seed())}>
-                  <Text style={styles.link}>Create a budget category</Text>
-                </Pressable>
-              ) : null}
-            </View>
-
-            <View style={styles.formField}>
-              <Text style={styles.formLabel}>Date</Text>
-              <View style={styles.dateRow}>
-                <Pressable accessibilityRole="button" accessibilityLabel="Previous day" onPress={() => setDate((current) => shiftDay(current, -1))} style={styles.monthBtn}>
-                  <Ionicons name="chevron-back" size={18} color={colors.accentDark} />
-                </Pressable>
-                <Text style={styles.dateLabel}>{formatDay(date)}</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Next day"
-                  disabled={date >= todayIso()}
-                  onPress={() => setDate((current) => clampDate(shiftDay(current, 1)))}
-                  style={[styles.monthBtn, date >= todayIso() && styles.monthBtnOff]}
-                >
-                  <Ionicons name="chevron-forward" size={18} color={colors.accentDark} />
-                </Pressable>
-              </View>
-            </View>
-
-            <View style={[styles.repeatCard, splitOn && styles.repeatCardOn]}>
-              <View style={styles.repeatIcon}><Ionicons name="people" size={20} color={colors.surprise} /></View>
-              <Text style={styles.repeatBody}>Split this expense with friends</Text>
-              <Switch
-                accessibilityLabel="Split this expense"
-                value={splitOn}
-                onValueChange={setSplitOn}
-                trackColor={{ false: colors.border, true: colors.accent }}
-                thumbColor={colors.white}
-                ios_backgroundColor={colors.border}
-              />
-            </View>
-
-            {splitOn ? (
-              <View style={styles.formField}>
-                <View style={styles.choiceRow}>
-                  {(['EQUAL', 'EXACT_AMOUNT'] as const).map((type) => {
-                    const selected = splitType === type;
-                    return (
-                      <Pressable key={type} accessibilityRole="radio" accessibilityState={{ checked: selected }} onPress={() => setSplitType(type)} style={[styles.modeChip, selected && styles.modeChipOn]}>
-                        <Text style={[styles.modeText, selected && styles.modeTextOn]}>{type === 'EQUAL' ? 'Equal' : 'Exact'}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                {friends.length === 0 ? (
-                  <Text style={styles.rowMeta}>
-                    Add an accepted friend before splitting.
-                    {onOpenFriends ? ' ' : ''}
-                    {onOpenFriends ? <Text style={styles.link} onPress={onOpenFriends}>Open friends</Text> : null}
-                  </Text>
-                ) : (
-                  <View style={styles.friendWrap}>
-                    {friends.map((friend) => {
-                      const selected = friendIds.includes(friend.id);
-                      return (
-                        <Pressable
-                          key={friend.id}
-                          accessibilityRole="checkbox"
-                          accessibilityState={{ checked: selected }}
-                          onPress={() => setFriendIds((current) => selected ? current.filter((id) => id !== friend.id) : [...current, friend.id])}
-                          style={[styles.friendChip, selected && styles.friendChipOn]}
-                        >
-                          <Text style={[styles.friendText, selected && styles.friendTextOn]}>{friend.name}</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                )}
-                {splitType === 'EQUAL' && people.length >= 2 ? (
-                  <Text style={styles.rowMeta}>Your share {formatINR(equalShare(amount, 0, people.length))}</Text>
-                ) : null}
-                {splitType === 'EXACT_AMOUNT' && people.length >= 2 ? (
-                  <View style={styles.form}>
-                    {people.map((userId) => {
-                      const label = userId === selfId ? 'You' : friends.find((friend) => friend.id === userId)?.name ?? 'Friend';
-                      return (
-                        <Field
-                          key={userId}
-                          label={label}
-                          value={shares[userId] ?? ''}
-                          onChangeText={(text) => setShares((current) => ({ ...current, [userId]: formatINRInput(text) }))}
-                          keyboardType="number-pad"
-                          placeholder="0"
-                        />
-                      );
-                    })}
-                    <Text style={styles.rowMeta}>
-                      {exactTotal === amount ? 'Shares match the expense.' : `${formatINR(Math.abs(amount - exactTotal))} ${exactTotal > amount ? 'over' : 'left'}.`}
-                    </Text>
-                  </View>
-                ) : null}
-                {splitOn && people.length < 2 ? <Text style={styles.warn}>Choose at least one friend.</Text> : null}
-              </View>
-            ) : null}
-
-            {error ? <Text style={styles.warn}>{error}</Text> : null}
-            <AuthPrimaryButton
-              title={expense ? 'Save changes' : 'Save expense'}
-              loading={saving}
-              disabled={blocked || saving || unchanged}
-              onPress={() => void save()}
-            />
-          </View>
-        )}
-      </ScrollView>
-    </BottomSheet>
-  );
-}
-
-function DeleteExpenseSheet({
-  expense, onClose, onDeleted,
-}: {
-  expense: ExpenseItem | null;
-  onClose: () => void;
-  onDeleted: () => Promise<void>;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  return (
-    <BottomSheet visible={expense !== null} onClose={onClose} accessibilityLabel="Delete expense">
-      <View style={styles.sheet}>
-        <View style={styles.sheetHeader}>
-          <Text style={styles.sheetTitle}>Delete {expense?.name}?</Text>
-          <Text style={styles.sheetSubtitle}>
-            {expense?.isSplit
-              ? 'This also removes it for everyone in the split.'
-              : 'This removes it from the month and from the matching budget.'}
-          </Text>
-        </View>
-        {error ? <Text style={styles.warn}>{error}</Text> : null}
-        <View style={styles.choiceRow}>
-          <PrimaryButton title="Cancel" variant="secondary" onPress={onClose} style={styles.flex} />
-          <PrimaryButton
-            title="Delete"
-            variant="danger"
-            loading={busy}
-            disabled={busy}
-            style={styles.flex}
-            onPress={() => {
-              if (!expense) return;
-              setBusy(true);
-              void expensesApi.remove(expense.id)
-                .then(() => { refreshBudgetAlerts(); onDeleted(); })
-                .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Unable to delete.'))
-                .finally(() => setBusy(false));
-            }}
-          />
-        </View>
-      </View>
-    </BottomSheet>
-  );
-}
-
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   header: { paddingHorizontal: spacing.lg },
-  titleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   title: { ...typography.display, color: colors.accentDark },
+  fabWrap: {
+    position: 'absolute',
+    right: spacing.lg,
+    bottom: spacing.md,
+    zIndex: 5,
+  },
+  fab: {
+    width: 56,
+    height: 56,
+    borderRadius: radius.full,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.button,
+  },
+  fabPressed: { opacity: 0.9 },
   pager: { flex: 1 },
-  monthBar: { flexDirection: 'row', alignItems: 'center', width: '100%', paddingHorizontal: spacing.lg, marginTop: spacing.xl, marginBottom: spacing.sm },
-  monthBtn: { width: 48, height: 48, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accentSoft },
-  monthBtnOff: { opacity: 0.35 },
-  monthLabelWrap: { flex: 1, alignItems: 'center', overflow: 'hidden', marginHorizontal: spacing.sm },
-  monthLabel: { ...typography.h3, color: colors.accentDark, textAlign: 'center' },
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    marginTop: spacing.md,
+    marginBottom: spacing.xs,
+  },
+  monthBar: {
+    flexDirection: 'column',
+    justifyContent: 'space-between',
+    backgroundColor: colors.surface,
+    borderRadius: radius.xxl,
+    borderWidth: 1,
+    borderColor: colors.surfaceInnerBorder,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    gap: spacing.sm,
+  },
+  summaryHalf: {
+    overflow: 'visible',
+  },
+  monthArrowsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+  },
+  monthBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.accentSoft,
+  },
+  monthLabelWrap: { width: '100%', alignItems: 'center', overflow: 'hidden' },
+  monthLabel: { ...typography.bodySemibold, color: colors.accentDark, textAlign: 'center' },
   page: { flex: 1 },
   scrollFade: { position: 'absolute', left: 0, right: 0, height: SCROLL_FADE, zIndex: 2 },
   scrollFadeTop: { top: 0 },
   scrollFadeBottom: { bottom: 0 },
   scrollFadeFill: { flex: 1 },
-  addBtn: { width: 48, height: 48, borderRadius: radius.full, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', ...shadows.button },
   content: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: spacing.md },
-  skeleton: { gap: spacing.md },
+  contentWithFab: { paddingBottom: 92 },
   stack: { gap: spacing.md },
-  skeletonGap: { marginTop: spacing.xs },
-  summary: { flexDirection: 'row', alignItems: 'stretch', backgroundColor: colors.accentDark, borderRadius: radius.xxl, paddingVertical: spacing.md, paddingHorizontal: spacing.xs, ...shadows.card },
-  summaryCell: { flex: 1, paddingHorizontal: spacing.xs, justifyContent: 'center', overflow: 'hidden' },
-  summaryRule: { width: 1, backgroundColor: colors.heroBorder, marginVertical: spacing.xxs },
-  summaryLabel: { ...typography.micro, color: colors.heroTextMuted },
-  summaryAmount: { ...typography.captionMedium, fontSize: 15, lineHeight: 20, color: colors.surprise, marginTop: 4 },
-  summaryCount: { ...typography.captionMedium, fontSize: 15, lineHeight: 20, color: colors.surprise, marginTop: 4 },
-  section: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.sm },
-  sectionTitle: { ...typography.h3, color: colors.accentDark },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, backgroundColor: colors.surface, borderRadius: radius.xxl, padding: spacing.md },
-  rowIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
-  rowBody: { flex: 1, gap: 2 },
-  rowName: { ...typography.rowTitle, color: colors.textPrimary },
-  rowMeta: { ...typography.caption, color: colors.textSecondary },
-  rowEnd: { alignItems: 'flex-end', gap: 4 },
-  rowAmount: { ...typography.captionMedium, color: colors.accentDark },
-  splitBadge: { ...typography.micro, color: colors.accentDark, backgroundColor: colors.accentSoft, overflow: 'hidden', borderRadius: radius.full, paddingHorizontal: 8, paddingVertical: 2 },
-  endNote: { ...typography.caption, color: colors.textTertiary, textAlign: 'center' },
+  dateGroup: { gap: spacing.xs },
+  dateHeading: { ...typography.captionMedium, color: colors.textSecondary, paddingLeft: 2 },
+  groupRows: { gap: spacing.sm },
   error: { ...typography.caption, color: colors.expense },
-  warn: { ...typography.caption, color: colors.expense },
-  link: { ...typography.captionMedium, color: colors.accentDark },
-  sheet: { gap: spacing.lg, paddingBottom: spacing.sm },
-  sheetScrollOpen: { flex: 1 },
-  sheetHeader: { gap: spacing.xxs },
-  sheetTitle: { ...typography.h2, color: colors.accentDark },
-  sheetSubtitle: { ...typography.body, color: colors.textSecondary },
-  formTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md },
-  formTitleBlock: { flex: 1, gap: spacing.sm },
-  formTitle: { ...typography.h1, color: colors.accentDark },
-  monthPill: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: spacing.sm, paddingVertical: 6, borderRadius: radius.full, backgroundColor: colors.accentSoft },
-  monthPillText: { ...typography.captionMedium, color: colors.accentDark },
-  closeBtn: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.accentDark, alignItems: 'center', justifyContent: 'center' },
-  form: { gap: authSpacing.fieldGap },
-  formField: { gap: authSpacing.xxs },
-  formLabel: { ...authType.label, color: authColors.deepGreen, fontFamily: fontFamilies.bold },
-  amountStage: { position: 'relative', minHeight: 44, justifyContent: 'center', alignItems: 'center' },
-  amountCluster: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, minHeight: 44 },
-  amountCurrency: { fontSize: 36, lineHeight: 44, letterSpacing: -1, fontFamily: fontFamilies.extrabold, color: authColors.deepGreen },
-  amountFigure: { fontSize: 36, lineHeight: 44, letterSpacing: -1, fontFamily: fontFamilies.extrabold },
-  amountFigureValue: { color: authColors.deepGreen },
-  amountFigurePlaceholder: { color: '#B7B2A6' },
-  amountCursor: { width: 2.5, height: 30, borderRadius: 1, backgroundColor: authColors.deepGreen, marginLeft: 2 },
-  amountHiddenInput: { ...StyleSheet.absoluteFill, color: 'transparent', fontSize: 36, fontFamily: fontFamilies.extrabold, paddingVertical: 0, textAlign: 'center' },
-  amountError: { ...authType.caption, color: authColors.error },
-  iconScroller: { position: 'relative' },
-  iconRow: { gap: 12, paddingRight: spacing.sm, paddingVertical: spacing.xxs },
-  iconFade: { position: 'absolute', top: 0, bottom: 0, width: ICON_FADE, zIndex: 2 },
-  iconFadeLeft: { left: 0 },
-  iconFadeRight: { right: 0 },
-  iconFadeFill: { flex: 1 },
-  choiceRow: { flexDirection: 'row', gap: spacing.sm },
-  modeChip: { flex: 1, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, paddingHorizontal: spacing.xs },
-  modeChipOn: { backgroundColor: colors.accentDark, borderColor: colors.accentDark },
-  modeText: { ...typography.micro, color: colors.textSecondary, textAlign: 'center' },
-  modeTextOn: { color: colors.white, fontFamily: fontFamilies.bold },
-  dateRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  dateLabel: { ...typography.h3, color: colors.accentDark },
-  repeatCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, backgroundColor: colors.surface, borderRadius: radius.xxl, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
-  repeatCardOn: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
-  repeatIcon: { width: 48, height: 48, borderRadius: radius.lg, backgroundColor: colors.accentDark, alignItems: 'center', justifyContent: 'center' },
-  repeatBody: { ...authType.caption, color: authColors.textSecondary, flex: 1 },
-  friendWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
-  friendChip: { minHeight: 34, justifyContent: 'center', paddingHorizontal: spacing.sm, borderRadius: radius.full, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  friendChipOn: { backgroundColor: colors.accentDark, borderColor: colors.accentDark },
-  friendText: { ...typography.micro, color: colors.textSecondary },
-  friendTextOn: { color: colors.white, fontFamily: fontFamilies.bold },
-  flex: { flex: 1 },
 });

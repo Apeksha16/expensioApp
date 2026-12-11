@@ -30,6 +30,7 @@ interface BottomSheetProps {
   accessibilityLabel?: string;
   returnFocusRef?: React.RefObject<any>;
   contentStyle?: ViewStyle;
+  overlay?: React.ReactNode;
 }
 
 const DISMISS_THRESHOLD = 90;
@@ -45,6 +46,7 @@ export function BottomSheet({
   accessibilityLabel = 'Dialog',
   returnFocusRef,
   contentStyle,
+  overlay,
 }: BottomSheetProps) {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
@@ -56,6 +58,10 @@ export function BottomSheet({
   const overlayOpacity = useRef(new Animated.Value(0)).current;
   const sheetRef = useRef<React.ComponentRef<typeof View>>(null);
   const dismissingRef = useRef(false);
+  const visibleRef = useRef(visible);
+  const closeSeqRef = useRef(0);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  visibleRef.current = visible;
 
   useEffect(() => {
     let mounted = true;
@@ -80,11 +86,43 @@ export function BottomSheet({
     }
   }, [returnFocusRef]);
 
+  useEffect(() => () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
   const animateClose = useCallback(
     (notifyClose: boolean) => {
       if (dismissingRef.current) return;
       dismissingRef.current = true;
+      const seq = ++closeSeqRef.current;
       const duration = reduceMotion ? 0 : 210;
+      let finishedOnce = false;
+
+      const finalize = () => {
+        if (finishedOnce) return;
+        finishedOnce = true;
+        if (closeTimerRef.current) {
+          clearTimeout(closeTimerRef.current);
+          closeTimerRef.current = null;
+        }
+        if (seq !== closeSeqRef.current) return;
+        dismissingRef.current = false;
+        if (notifyClose) {
+          setRendered(false);
+          restoreFocus();
+          onClose();
+        } else if (!visibleRef.current) {
+          setRendered(false);
+          restoreFocus();
+        }
+      };
+
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = setTimeout(finalize, duration + 80);
+
       Animated.parallel([
         Animated.timing(overlayOpacity, {
           toValue: 0,
@@ -97,18 +135,18 @@ export function BottomSheet({
           easing: Easing.in(Easing.cubic),
           useNativeDriver: true,
         }),
-      ]).start(() => {
-        dismissingRef.current = false;
-        setRendered(false);
-        restoreFocus();
-        if (notifyClose) onClose();
-      });
+      ]).start(finalize);
     },
     [onClose, overlayOpacity, reduceMotion, restoreFocus, translateY, windowHeight],
   );
 
   useEffect(() => {
     if (visible) {
+      closeSeqRef.current += 1;
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
       dismissingRef.current = false;
       setRendered(true);
       translateY.setValue(reduceMotion ? 0 : windowHeight);
@@ -242,6 +280,7 @@ export function BottomSheet({
             </View>
           </Animated.View>
         </KeyboardStickyView>
+        {overlay}
       </View>
     </Modal>
   );

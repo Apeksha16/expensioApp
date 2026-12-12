@@ -1,0 +1,152 @@
+{
+  "info": {
+    "name": "Expensio EMIs Module API",
+    "_postman_id": "c2d3e4f5-5555-6666-9999-1234567890bb",
+    "description": "End-to-end verification collection for the Expensio EMIs Module (/api/v1/emis).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "https://expensio-api.duckdns.org", "type": "string" },
+    { "key": "email", "value": "test@example.com", "type": "string" },
+    { "key": "password", "value": "Password123!", "type": "string" },
+    { "key": "token", "value": "", "type": "string" },
+    { "key": "emiId", "value": "", "type": "string" },
+    { "key": "installmentId", "value": "", "type": "string" },
+    { "key": "emiPaymentId", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "0. Auth",
+      "item": [
+        {
+          "name": "0.1 Login User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "const data = json.data || json;",
+                  "if (data.accessToken) pm.collectionVariables.set('token', data.accessToken);",
+                  "pm.test('Login succeeded', () => { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/v1/auth/email/login", "host": ["{{baseUrl}}"], "path": ["v1", "auth", "email", "login"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. EMI Plans & Schedule",
+      "item": [
+        {
+          "name": "1.1 Create EMI Plan",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.id) pm.collectionVariables.set('emiId', json.id);",
+                  "pm.test('Status is 201', () => { pm.response.to.have.status(201); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"title\": \"MacBook EMI\",\n  \"category\": \"Electronics\",\n  \"monthlyAmountMinor\": 1025000,\n  \"dueDay\": 15,\n  \"totalMonths\": 6,\n  \"firstInstallmentMonth\": \"2026-12\",\n  \"timezone\": \"Asia/Kolkata\",\n  \"historicalPaidCount\": 0\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1/emis", "host": ["{{baseUrl}}"], "path": ["api", "v1", "emis"] }
+          }
+        },
+        {
+          "name": "1.2 Get Installments Timeline",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (Array.isArray(json) && json.length > 0) pm.collectionVariables.set('installmentId', json[0].id);",
+                  "pm.test('Status is 200', () => { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/emis/{{emiId}}/installments", "host": ["{{baseUrl}}"], "path": ["api", "v1", "emis", "{{emiId}}", "installments"] }
+          }
+        },
+        {
+          "name": "1.3 Record Installment Payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.payment && json.payment.id) pm.collectionVariables.set('emiPaymentId', json.payment.id);",
+                  "pm.test('Status is 201', () => { pm.response.to.have.status(201); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "postman-emi-pay-001" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"paymentMethod\": \"UPI\",\n  \"note\": \"First installment\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1/emis/{{emiId}}/installments/{{installmentId}}/payments", "host": ["{{baseUrl}}"], "path": ["api", "v1", "emis", "{{emiId}}", "installments", "{{installmentId}}", "payments"] }
+          }
+        },
+        {
+          "name": "1.4 Get EMI Summary",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/emis/summary?month=2026-12", "host": ["{{baseUrl}}"], "path": ["api", "v1", "emis", "summary"], "query": [{ "key": "month", "value": "2026-12" }] }
+          }
+        },
+        {
+          "name": "1.5 Reverse Payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"reason\": \"Reverting test payment\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1/emis/{{emiId}}/payments/{{emiPaymentId}}/reverse", "host": ["{{baseUrl}}"], "path": ["api", "v1", "emis", "{{emiId}}", "payments", "{{emiPaymentId}}", "reverse"] }
+          }
+        },
+        {
+          "name": "1.6 Delete EMI Plan",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/emis/{{emiId}}", "host": ["{{baseUrl}}"], "path": ["api", "v1", "emis", "{{emiId}}"] }
+          }
+        }
+      ]
+    }
+  ]
+}

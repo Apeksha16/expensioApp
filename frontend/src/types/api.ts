@@ -133,6 +133,7 @@ export interface EmailVerificationVerifyRequest {
 
 export interface MobileVerificationStartRequest {
   phone: string;
+  countryCode?: string;
 }
 
 export interface MobileVerificationVerifyRequest {

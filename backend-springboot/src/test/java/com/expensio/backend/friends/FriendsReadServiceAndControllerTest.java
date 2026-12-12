@@ -96,22 +96,22 @@ class FriendsReadServiceAndControllerTest {
                         .param("limit", "2")
                         .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.accepted", hasSize(1)))
-                .andExpect(jsonPath("$.accepted[0].direction").value("NONE"))
-                .andExpect(jsonPath("$.incoming", hasSize(1)))
-                .andExpect(jsonPath("$.incoming[0].direction").value("INCOMING"))
-                .andExpect(jsonPath("$.outgoing", hasSize(0)))
-                .andExpect(jsonPath("$.guests", hasSize(1)))
-                .andExpect(jsonPath("$.guests[0].isGuest").value(true))
-                .andExpect(jsonPath("$.counts.accepted").value(1))
-                .andExpect(jsonPath("$.counts.incoming").value(1))
-                .andExpect(jsonPath("$.counts.outgoing").value(1))
-                .andExpect(jsonPath("$.counts.guests").value(1))
-                .andExpect(jsonPath("$.counts.totalUsed").value(4))
-                .andExpect(jsonPath("$.counts.friendCap").value(10))
-                .andExpect(jsonPath("$.counts.guestCap").value(5))
-                .andExpect(jsonPath("$.hasMore").value(true))
-                .andExpect(jsonPath("$.nextCursor").isNotEmpty());
+                .andExpect(jsonPath("$.data.accepted", hasSize(1)))
+                .andExpect(jsonPath("$.data.accepted[0].direction").value("NONE"))
+                .andExpect(jsonPath("$.data.incoming", hasSize(1)))
+                .andExpect(jsonPath("$.data.incoming[0].direction").value("INCOMING"))
+                .andExpect(jsonPath("$.data.outgoing", hasSize(0)))
+                .andExpect(jsonPath("$.data.guests", hasSize(1)))
+                .andExpect(jsonPath("$.data.guests[0].isGuest").value(true))
+                .andExpect(jsonPath("$.data.counts.accepted").value(1))
+                .andExpect(jsonPath("$.data.counts.incoming").value(1))
+                .andExpect(jsonPath("$.data.counts.outgoing").value(1))
+                .andExpect(jsonPath("$.data.counts.guests").value(1))
+                .andExpect(jsonPath("$.data.counts.totalUsed").value(4))
+                .andExpect(jsonPath("$.data.counts.friendCap").value(10))
+                .andExpect(jsonPath("$.data.counts.guestCap").value(5))
+                .andExpect(jsonPath("$.data.hasMore").value(true))
+                .andExpect(jsonPath("$.data.nextCursor").isNotEmpty());
     }
 
     @Test
@@ -141,10 +141,10 @@ class FriendsReadServiceAndControllerTest {
                         .param("q", "  50%_test\\  ")
                         .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items", hasSize(1)))
-                .andExpect(jsonPath("$.items[0].id").value(u1.toString()))
-                .andExpect(jsonPath("$.items[0].isGuest").value(false))
-                .andExpect(jsonPath("$.hasMore").value(false));
+                .andExpect(jsonPath("$.data.items", hasSize(1)))
+                .andExpect(jsonPath("$.data.items[0].id").value(u1.toString()))
+                .andExpect(jsonPath("$.data.items[0].isGuest").value(false))
+                .andExpect(jsonPath("$.data.hasMore").value(false));
 
         assertThat(readRepository.lastCallerId).isEqualTo(CALLER_ID);
         assertThat(readRepository.lastPattern).isEqualTo("%50\\%\\_test\\\\%");

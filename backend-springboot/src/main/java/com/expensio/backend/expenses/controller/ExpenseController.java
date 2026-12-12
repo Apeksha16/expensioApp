@@ -1,5 +1,6 @@
 package com.expensio.backend.expenses.controller;
 
+import com.expensio.backend.budgets.policy.BudgetPace;
 import com.expensio.backend.expenses.dto.*;
 import com.expensio.backend.expenses.service.ExpenseCommandService;
 import com.expensio.backend.expenses.service.ExpenseReadService;
@@ -49,8 +50,9 @@ public class ExpenseController {
     @GetMapping("/categories")
     public ResponseEntity<ExpenseCategoriesResponse> getCategories(
             @AuthenticationPrincipal UserPrincipal principal,
+            @RequestHeader(value = "X-Timezone", required = false) String timeZone,
             @RequestParam(required = false) String month) {
-        return ResponseEntity.ok(expenseReadService.getCategories(principal.getUserId(), month));
+        return ResponseEntity.ok(expenseReadService.getCategories(principal.getUserId(), month, BudgetPace.parseZoneId(timeZone)));
     }
 
     @GetMapping("/config")
@@ -69,17 +71,19 @@ public class ExpenseController {
     public ResponseEntity<ExpenseItemDto> createExpense(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestHeader(value = "X-Timezone", required = false) String timeZone,
             @Valid @RequestBody CreateExpenseRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(expenseCommandService.createExpense(principal.getUserId(), request, idempotencyKey));
+                .body(expenseCommandService.createExpense(principal.getUserId(), request, idempotencyKey, BudgetPace.parseZoneId(timeZone)));
     }
 
     @PutMapping("/{expenseId}")
     public ResponseEntity<ExpenseItemDto> updateExpense(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable UUID expenseId,
+            @RequestHeader(value = "X-Timezone", required = false) String timeZone,
             @Valid @RequestBody UpdateExpenseRequest request) {
-        return ResponseEntity.ok(expenseCommandService.updateExpense(principal.getUserId(), expenseId, request));
+        return ResponseEntity.ok(expenseCommandService.updateExpense(principal.getUserId(), expenseId, request, BudgetPace.parseZoneId(timeZone)));
     }
 
     @DeleteMapping("/{expenseId}")
@@ -87,6 +91,14 @@ public class ExpenseController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable UUID expenseId) {
         expenseCommandService.deleteExpense(principal.getUserId(), expenseId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{expenseId}/restore")
+    public ResponseEntity<Void> restoreExpense(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable UUID expenseId) {
+        expenseCommandService.restoreExpense(principal.getUserId(), expenseId);
         return ResponseEntity.noContent().build();
     }
 }

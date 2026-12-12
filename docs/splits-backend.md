@@ -118,3 +118,24 @@ The initial release supports INR, one payer per expense, the four share methods 
 ## Later capabilities
 
 Potential later additions include recurring expenses, templates, multiple payers, itemized expenses, per-group currencies, guest identity claims, payment-provider reconciliation, CSV/PDF exports, and integrations that initiate payments.
+
+---
+
+## Slice 2: Friend Detail, History, Settle-Up, and Undo
+
+### Endpoints
+- `GET /api/v1/splits/friends/{friendId}` — Returns friend profile, `relationshipStatus` (`ACCEPTED`, `GUEST`, `REMOVED`, `BLOCKED`), `canSettle`, net balance in `long` paise, direction (`YOU_OWE`, `THEY_OWE`, `SETTLED`), `directNetMinor`, and per-group `groupBreakdowns`.
+- `GET /api/v1/splits/friends/{friendId}/history?cursor=&limit=` — Cursor-paginated timeline (newest first, `occurredAt DESC, id DESC` tiebreaker) of `ACTIVE` shared expenses (excluding `VOIDED`) with `yourShareMinor` / `friendShareMinor`, plus settlements (`CONFIRMED`, `FORGIVEN`, `REVERSED`) and `canUndo`.
+- `POST /api/v1/splits/friends/{friendId}/settle` — Records a full or partial `CONFIRMED` settlement in one transaction with `Idempotency-Key` (`SETTLE_UP`), `method` (`UPI`, `CASH`, `BANK_TRANSFER`, `OTHER`), optional `note`, and optional `paymentDate`. Existing `POST /api/v1/splits/payments` retains its `PENDING` -> `/confirm` / `/dispute` flow for group payment requests.
+- `POST /api/v1/splits/payments/{paymentId}/undo` — Reverses a `CONFIRMED` settlement within the undo window (`REVERSED`) and writes a `SETTLEMENT_UNDONE` entry to `split_audit_logs`.
+
+### Rules & Invariants
+- **Single-currency (INR-only)**: All amounts are integer `long` paise in `INR`.
+- **Overpayment rejected**: Zero, negative, settled-up, or over-balance amounts are rejected (`400` validation or `422 PAYMENT_EXCEEDS_DEBT`).
+- **Undo window**: Configurable via `app.splits.settlement-undo-window-minutes` (default `1440` minutes / 24 hours). Either participant (`payer` or `payee`) may undo within the window; attempts after expiry return `409 INVALID_PAYMENT_STATE`.
+- **Who can settle**: Only active `ACCEPTED` friendships and active owned `GUEST` profiles (`canSettle = true`). Non-friends with no shared history and guessed IDs return `404 FRIEND_NOT_FOUND`.
+- **Blocked or removed friends**: Existing balances and history remain readable (`relationshipStatus = REMOVED` or `BLOCKED`, `canSettle = false`), while new settlements and new shared split expenses are blocked (`422 INVALID_SPLIT_PARTICIPANT`).
+- **Group attribution**: Ungrouped friend-level settlements (`groupId == null`) are attributed deterministically across direct splits first, then shared groups ordered by `groupId`, preserving `directNetMinor + sum(groupBreakdowns.netMinor) == netMinor`.
+- **Budgets isolation**: Settlements write only to `split_payments` and never count as personal expenses or touch budget spend (`ExpensesBudgetExpenseProvider.getSpentMinorByBudget`).
+- **Migration status**: `V12__add_split_payment_date.sql` has not been run against a live database.
+

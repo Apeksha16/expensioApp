@@ -1,6 +1,10 @@
 package com.expensio.backend.expenses.service;
 
 import com.expensio.backend.budgets.domain.Budget;
+import com.expensio.backend.budgets.domain.BudgetSource;
+import com.expensio.backend.budgets.policy.BudgetPace;
+import com.expensio.backend.budgets.realtime.BudgetMonthSignal;
+import com.expensio.backend.budgets.service.BudgetAlertService;
 import com.expensio.backend.budgets.repository.BudgetRepository;
 import com.expensio.backend.expenses.config.ExpensesProperties;
 import com.expensio.backend.expenses.domain.*;
@@ -24,6 +28,8 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 
@@ -42,6 +48,59 @@ public class ExpenseCommandService {
     private final ExpensesProperties properties;
     private final FriendsRateLimiter rateLimiter;
     private final Clock clock;
+    private BudgetMonthSignal budgetMonthSignal;
+    private BudgetAlertService budgetAlertService;
+
+    @Autowired(required = false)
+    public void setBudgetMonthSignal(BudgetMonthSignal budgetMonthSignal) {
+        this.budgetMonthSignal = budgetMonthSignal;
+    }
+
+    @Autowired(required = false)
+    public void setBudgetAlertService(BudgetAlertService budgetAlertService) {
+        this.budgetAlertService = budgetAlertService;
+    }
+
+    private void signalBudgetMonth(UUID userId, LocalDate expenseDate) {
+        if (budgetMonthSignal == null || expenseDate == null) {
+            return;
+        }
+        budgetMonthSignal.monthChanged(userId, expenseDate.getMonthValue(), expenseDate.getYear());
+    }
+
+    private void evaluateBudgets(Collection<UUID> userIds, LocalDate... dates) {
+        if (budgetAlertService == null || userIds == null || userIds.isEmpty()) {
+            return;
+        }
+        for (UUID userId : userIds) {
+            for (LocalDate date : dates) {
+                signalBudgetMonth(userId, date);
+            }
+        }
+        budgetAlertService.onSpendChanged(userIds, dates);
+    }
+
+    private Set<UUID> affectedUsers(UUID actor, List<ExpenseParticipant> previous, List<ResolvedShare> next) {
+        Set<UUID> users = new LinkedHashSet<>();
+        if (actor != null) {
+            users.add(actor);
+        }
+        if (previous != null) {
+            for (ExpenseParticipant participant : previous) {
+                if (participant.getUserId() != null) {
+                    users.add(participant.getUserId());
+                }
+            }
+        }
+        if (next != null) {
+            for (ResolvedShare share : next) {
+                if (share.userId() != null) {
+                    users.add(share.userId());
+                }
+            }
+        }
+        return users;
+    }
 
     public ExpenseCommandService(
             ExpenseRepository expenseRepository,
@@ -106,12 +165,17 @@ public class ExpenseCommandService {
 
     @Transactional
     public ExpenseItemDto createExpense(UUID userId, CreateExpenseRequest request, String idempotencyKey) {
+        return createExpense(userId, request, idempotencyKey, BudgetPace.USER_ZONE);
+    }
+
+    @Transactional
+    public ExpenseItemDto createExpense(UUID userId, CreateExpenseRequest request, String idempotencyKey, ZoneId userZone) {
         rateLimiter.checkAndConsume("expense_mutation", userId.toString(), properties.getMutationsPerMinute(), 60);
 
         String trimmedName = normalizeName(request.name());
         long amountMinor = validateAmount(request.amountMinor());
-        LocalDate expenseDate = validateDate(request.expenseDate());
-        String categoryId = validateCategory(userId, request.categoryId(), expenseDate);
+        LocalDate expenseDate = validateDate(request.expenseDate(), userZone);
+        String categoryId = validateCategory(userId, request.categoryId(), expenseDate, request.paymentMode(), userZone);
         List<ResolvedShare> resolvedShares = resolveSplitShares(userId, amountMinor, request.split());
 
         String normalizedKey = idempotencyKey != null && !idempotencyKey.isBlank() ? idempotencyKey.trim() : null;
@@ -169,6 +233,8 @@ public class ExpenseCommandService {
             ));
         }
 
+        evaluateBudgets(affectedUsers(userId, savedParticipants, null), saved.getExpenseDate());
+
         String action = isSplit ? "SPLIT_EXPENSE_CREATED" : "EXPENSE_CREATED";
         auditLogRepository.save(new ExpenseAuditLog(
                 saved.getId(),
@@ -192,6 +258,11 @@ public class ExpenseCommandService {
 
     @Transactional
     public ExpenseItemDto updateExpense(UUID userId, UUID expenseId, UpdateExpenseRequest request) {
+        return updateExpense(userId, expenseId, request, BudgetPace.USER_ZONE);
+    }
+
+    @Transactional
+    public ExpenseItemDto updateExpense(UUID userId, UUID expenseId, UpdateExpenseRequest request, ZoneId userZone) {
         rateLimiter.checkAndConsume("expense_mutation", userId.toString(), properties.getMutationsPerMinute(), 60);
 
         Expense expense = expenseRepository.findByIdAndDeletedAtIsNull(expenseId)
@@ -211,12 +282,14 @@ public class ExpenseCommandService {
 
         String trimmedName = normalizeName(request.name());
         long amountMinor = validateAmount(request.amountMinor());
-        LocalDate expenseDate = validateDate(request.expenseDate());
-        String categoryId = validateCategory(userId, request.categoryId(), expenseDate);
+        LocalDate expenseDate = validateDate(request.expenseDate(), userZone);
+        String categoryId = validateCategory(userId, request.categoryId(), expenseDate, request.paymentMode(), userZone);
         List<ResolvedShare> resolvedShares = resolveSplitShares(userId, amountMinor, request.split());
 
         boolean wasSplit = expense.isSplit();
         boolean isSplit = !resolvedShares.isEmpty();
+        LocalDate previousDate = expense.getExpenseDate();
+        List<ExpenseParticipant> previousParticipants = participantRepository.findByExpenseId(expenseId);
 
         expense.setName(trimmedName);
         expense.setAmountMinor(amountMinor);
@@ -254,6 +327,8 @@ public class ExpenseCommandService {
                 MDC.get("requestId")
         ));
 
+        evaluateBudgets(affectedUsers(userId, previousParticipants, resolvedShares), previousDate, saved.getExpenseDate());
+
         if (isSplit || wasSplit) {
             outboxEventRepository.save(new ExpenseOutboxEvent(
                     "EXPENSE",
@@ -285,8 +360,10 @@ public class ExpenseCommandService {
             throw new ExpenseApiException(ExpenseErrorCode.EXPENSE_HAS_SETTLEMENTS);
         }
 
+        List<ExpenseParticipant> participants = participantRepository.findByExpenseId(expenseId);
         expense.setDeletedAt(Instant.now(clock));
         expenseRepository.saveAndFlush(expense);
+        evaluateBudgets(affectedUsers(userId, participants, null), expense.getExpenseDate());
 
         auditLogRepository.save(new ExpenseAuditLog(
                 expense.getId(),
@@ -304,6 +381,31 @@ public class ExpenseCommandService {
                     "{\"expenseId\":\"" + expense.getId() + "\",\"creatorUserId\":\"" + userId + "\"}"
             ));
         }
+    }
+
+    @Transactional
+    public void restoreExpense(UUID userId, UUID expenseId) {
+        rateLimiter.checkAndConsume("expense_mutation", userId.toString(), properties.getMutationsPerMinute(), 60);
+
+        Expense expense = expenseRepository.findById(expenseId)
+                .orElseThrow(() -> new ExpenseApiException(ExpenseErrorCode.EXPENSE_NOT_FOUND));
+        if (!expense.getCreatorUserId().equals(userId)) {
+            throw new ExpenseApiException(ExpenseErrorCode.EXPENSE_NOT_OWNER);
+        }
+        if (!expense.isDeleted()) {
+            return;
+        }
+        List<ExpenseParticipant> participants = participantRepository.findByExpenseId(expenseId);
+        expense.setDeletedAt(null);
+        expenseRepository.saveAndFlush(expense);
+        evaluateBudgets(affectedUsers(userId, participants, null), expense.getExpenseDate());
+        auditLogRepository.save(new ExpenseAuditLog(
+                expense.getId(),
+                userId,
+                "EXPENSE_RESTORED",
+                "{\"split\":" + expense.isSplit() + "}",
+                MDC.get("requestId")
+        ));
     }
 
     protected String normalizeName(String rawName) {
@@ -327,7 +429,11 @@ public class ExpenseCommandService {
     }
 
     protected LocalDate validateDate(LocalDate expenseDate) {
-        LocalDate today = LocalDate.now(clock);
+        return validateDate(expenseDate, BudgetPace.USER_ZONE);
+    }
+
+    protected LocalDate validateDate(LocalDate expenseDate, ZoneId userZone) {
+        LocalDate today = BudgetPace.today(clock, userZone);
         LocalDate resolved = expenseDate != null ? expenseDate : today;
         if (resolved.isAfter(today)) {
             throw new ExpenseApiException(ExpenseErrorCode.FUTURE_DATE_NOT_ALLOWED);
@@ -336,19 +442,61 @@ public class ExpenseCommandService {
     }
 
     protected String validateCategory(UUID userId, String rawCategoryId, LocalDate expenseDate) {
+        return validateCategory(userId, rawCategoryId, expenseDate, PaymentMode.CASH, BudgetPace.USER_ZONE);
+    }
+
+    protected String validateCategory(UUID userId, String rawCategoryId, LocalDate expenseDate, PaymentMode paymentMode) {
+        return validateCategory(userId, rawCategoryId, expenseDate, paymentMode, BudgetPace.USER_ZONE);
+    }
+
+    protected String validateCategory(UUID userId, String rawCategoryId, LocalDate expenseDate, PaymentMode paymentMode, ZoneId userZone) {
         if (rawCategoryId == null || rawCategoryId.trim().isEmpty() || "others".equalsIgnoreCase(rawCategoryId.trim())) {
             return "others";
         }
         String trimmed = rawCategoryId.trim();
+        YearMonth targetMonth = YearMonth.from(expenseDate);
+        YearMonth currentMonth = YearMonth.from(BudgetPace.today(clock, userZone));
         List<Budget> userBudgets = budgetRepository.findByUserIdAndYearAndMonthOrderByCreatedAtAscIdAsc(
                 userId, expenseDate.getYear(), expenseDate.getMonthValue());
         Optional<Budget> matched = userBudgets.stream()
                 .filter(b -> b.getCategoryId().equalsIgnoreCase(trimmed))
                 .findFirst();
-        if (matched.isEmpty()) {
-            throw new ExpenseApiException(ExpenseErrorCode.INVALID_CATEGORY);
+        if (matched.isPresent()) {
+            return matched.get().getCategoryId();
         }
-        return matched.get().getCategoryId();
+
+        if (targetMonth.isBefore(currentMonth)) {
+            BudgetSource preferredSource = properties.resolveBudgetSource(paymentMode);
+            List<Budget> recurringBudgets = budgetRepository
+                    .findByUserIdAndCarryForwardTrueOrderByYearDescMonthDescCreatedAtAscIdAsc(userId);
+            Optional<Budget> templateOpt = recurringBudgets.stream()
+                    .filter(b -> b.getCategoryId().equalsIgnoreCase(trimmed))
+                    .sorted(Comparator
+                            .comparing((Budget b) -> b.getSource() == preferredSource ? 0 : 1)
+                            .thenComparing(b -> YearMonth.of(b.getYear(), b.getMonth()).isAfter(currentMonth) ? 1 : 0))
+                    .findFirst();
+            if (templateOpt.isPresent()) {
+                Budget template = templateOpt.get();
+                UUID originalId = template.getOriginalBudgetId() != null ? template.getOriginalBudgetId() : template.getId();
+                Budget opened = new Budget(
+                        userId,
+                        template.getName(),
+                        template.getCategoryId(),
+                        template.getIconId(),
+                        template.getAmountMinor(),
+                        template.getCurrency(),
+                        template.getSource(),
+                        expenseDate.getMonthValue(),
+                        expenseDate.getYear(),
+                        true,
+                        originalId
+                );
+                budgetRepository.saveAndFlush(opened);
+                return template.getCategoryId();
+            }
+        }
+
+        throw new ExpenseApiException(ExpenseErrorCode.INVALID_CATEGORY);
     }
 
     protected List<ResolvedShare> resolveSplitShares(UUID creatorUserId, long amountMinor, ExpenseSplitRequest split) {

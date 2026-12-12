@@ -20,11 +20,20 @@ interface InternalRequestOptions extends RequestOptions {
   retryCount?: number;
 }
 
+function resolveDeviceTimezone(): string | undefined {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return typeof zone === 'string' && zone.trim() ? zone.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * ApiClient
  * Solely responsible for backend connection build-up, request lifecycle,
  * token injection, single-flight 401 refresh-token rotation, timeouts,
- * Retry-After handling, request cancellation on logout, and redacted dev logging.
+ * Retry-After handling, request cancellation on logout, and full-payload dev logging.
  */
 export class ApiClient {
   private readonly customBaseUrl?: string;
@@ -99,10 +108,12 @@ export class ApiClient {
     const url = `${this.getBaseUrl()}${cleanEndpoint}`;
     const requestId = `req_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 
+    const deviceTimezone = resolveDeviceTimezone();
     const headers: Record<string, string> = {
       Accept: 'application/json',
       'Content-Type': 'application/json',
       'X-Request-Id': requestId,
+      ...(deviceTimezone ? { 'X-Timezone': deviceTimezone } : {}),
       ...customHeaders,
     };
 
@@ -129,11 +140,7 @@ export class ApiClient {
     }, timeoutMs);
 
     if (ENV.ENABLE_NETWORK_LOGS) {
-      const sanitizedHeaders = {
-        ...headers,
-        ...(headers.Authorization ? { Authorization: 'Bearer [REDACTED]' } : {}),
-      };
-      logger.debug(`[ApiClient] -> ${method} ${url}`, { headers: sanitizedHeaders, body });
+      logger.debug(`[ApiClient] -> ${method} ${url}`, { headers, body });
     }
 
     let response: Response;

@@ -29,6 +29,7 @@ import java.util.UUID;
 public class StompJwtChannelInterceptor implements ChannelInterceptor {
 
     public static final String ALLOWED_SUBSCRIBE_DESTINATION = "/user/queue/friends";
+    public static final String ALLOWED_BUDGETS_DESTINATION = "/user/queue/budgets";
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final JwtService jwtService;
@@ -128,7 +129,8 @@ public class StompJwtChannelInterceptor implements ChannelInterceptor {
             throw new MessageDeliveryException("Unauthenticated STOMP subscription");
         }
         String destination = accessor.getDestination();
-        if (!ALLOWED_SUBSCRIBE_DESTINATION.equals(destination)) {
+        if (!ALLOWED_SUBSCRIBE_DESTINATION.equals(destination)
+                && !ALLOWED_BUDGETS_DESTINATION.equals(destination)) {
             throw new MessageDeliveryException("Subscription to destination is not allowed: " + destination);
         }
     }

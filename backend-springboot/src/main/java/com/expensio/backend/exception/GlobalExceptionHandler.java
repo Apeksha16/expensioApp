@@ -2,12 +2,16 @@ package com.expensio.backend.exception;
 
 import com.expensio.backend.budgets.exception.BudgetApiException;
 import com.expensio.backend.budgets.exception.BudgetErrorCode;
+import com.expensio.backend.emis.exception.EmiApiException;
+import com.expensio.backend.emis.exception.EmiErrorCode;
 import com.expensio.backend.expenses.exception.ExpenseApiException;
 import com.expensio.backend.expenses.exception.ExpenseErrorCode;
 import com.expensio.backend.friends.exception.FriendApiException;
 import com.expensio.backend.friends.exception.FriendErrorCode;
 import com.expensio.backend.splits.exception.SplitApiException;
 import com.expensio.backend.splits.exception.SplitErrorCode;
+import com.expensio.backend.subscriptions.exception.SubscriptionApiException;
+import com.expensio.backend.subscriptions.exception.SubscriptionErrorCode;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +34,44 @@ import java.util.Map;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(EmiApiException.class)
+    public ResponseEntity<ErrorResponse> handleEmiApiException(
+            EmiApiException ex,
+            HttpServletRequest request) {
+
+        EmiErrorCode errorCode = ex.getErrorCode();
+        HttpStatus status = errorCode.getHttpStatus();
+        ErrorResponse errorResponse = new ErrorResponse(
+                errorCode.name(),
+                status.value(),
+                status.getReasonPhrase(),
+                ex.getMessage(),
+                request.getRequestURI(),
+                ex.getFieldErrors()
+        );
+
+        return ResponseEntity.status(status).body(errorResponse);
+    }
+
+    @ExceptionHandler(SubscriptionApiException.class)
+    public ResponseEntity<ErrorResponse> handleSubscriptionApiException(
+            SubscriptionApiException ex,
+            HttpServletRequest request) {
+
+        SubscriptionErrorCode errorCode = ex.getErrorCode();
+        HttpStatus status = errorCode.getHttpStatus();
+        ErrorResponse errorResponse = new ErrorResponse(
+                errorCode.name(),
+                status.value(),
+                status.getReasonPhrase(),
+                ex.getMessage(),
+                request.getRequestURI(),
+                ex.getFieldErrors()
+        );
+
+        return ResponseEntity.status(status).body(errorResponse);
+    }
 
     @ExceptionHandler(SplitApiException.class)
     public ResponseEntity<ErrorResponse> handleSplitApiException(

@@ -1,0 +1,41 @@
+{
+  "budgetItemKeys": [
+    "id",
+    "name",
+    "categoryId",
+    "iconId",
+    "allocatedMinor",
+    "spentMinor",
+    "remainingMinor",
+    "overspentMinor",
+    "progressPercent",
+    "visualFillPercent",
+    "status",
+    "currency",
+    "source",
+    "month",
+    "year",
+    "carryForward",
+    "originalBudgetId",
+    "createdAt",
+    "updatedAt",
+    "percentUsed",
+    "daysLeft",
+    "safeToSpendMinorPerDay",
+    "projectedSpendMinor",
+    "paceStatus"
+  ],
+  "notificationItemKeys": ["id", "type", "title", "body", "data", "readAt", "createdAt"],
+  "notificationPageKeys": ["items", "nextCursor", "hasMore", "unreadCount"],
+  "unreadCountKeys": ["unreadCount"],
+  "alertDataKeys": ["budgetId", "threshold", "month", "year"],
+  "paceStatus": ["ON_TRACK", "WARNING", "EXCEEDED"],
+  "legacyStatus": ["WITHIN_BUDGET", "NEAR_LIMIT", "EXHAUSTED", "OVERSPENT"],
+  "paths": {
+    "list": "/api/v1/notifications",
+    "cursorParam": "cursor",
+    "unreadCount": "/api/v1/notifications/unread-count",
+    "markRead": "/api/v1/notifications/",
+    "markAllRead": "/api/v1/notifications/read-all"
+  }
+}

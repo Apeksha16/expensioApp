@@ -108,3 +108,14 @@ The module must support screen readers, text resizing, clear status labels, and 
 - Automatic payment-provider reconciliation or initiating UPI payments.
 - Queuing financial changes for submission while offline.
 - CSV/PDF exports, widgets, and share extensions.
+
+---
+
+## Slice 2: Friend Detail & Settle-Up Screen
+- **Route**: `FriendDetail` in `SplitStack` (`frontend/src/screens/friends/FriendDetailScreen.tsx`), opened from `FriendsScreen` (`PersonSheet` -> View in splits) and `SplitHomeScreen` pending balance rows.
+- **Currency & formatting**: INR-only (`long` paise via `formatPaiseToInr`), text direction labels (`"You owe"`, `"Owes you"`, `"Settled up"`), and guards against `NaN`, `Infinity`, and `"-0"`.
+- **Settle-up form**: Prefills the full remaining balance, validates positive non-zero amounts `<=` remaining balance (overpayment rejected), supports `UPI`, `CASH`, `BANK_TRANSFER`, `OTHER`, optional date (`YYYY-MM-DD`), and optional note, with double-submit ref + disabled submit state and per-attempt `Idempotency-Key`.
+- **Undo & refresh**: Settlements inside the backend undo window (`1440` minutes by default) expose an `Undo settlement` action with confirmation alert. After settle-up or undo, the screen refreshes friend detail, history, `refreshFriends()`, and `refreshSplitBalances()` in `AppContext` so `FriendsScreen` and `SplitHomeScreen` reflect updated balances immediately.
+- **Blocked / removed state**: Displays `Removed` / `Blocked` badge and notice banner while keeping historical balances/activity readable and disabling settle-up.
+- **Note**: `V12__add_split_payment_date.sql` was not run against a live database during offline verification.
+

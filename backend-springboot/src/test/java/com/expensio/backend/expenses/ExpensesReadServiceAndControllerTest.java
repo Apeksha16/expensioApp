@@ -177,6 +177,21 @@ class ExpensesReadServiceAndControllerTest {
     }
 
     @Test
+    @DisplayName("A budget icon change does not change the expense icon")
+    void expenseIconStaysWhenBudgetIconChanges() throws Exception {
+        seedExpense(USER_A, "Dinner", 30_000L, PaymentMode.DEBIT_CARD, "food",
+                LocalDate.of(2026, 11, 15), false, Instant.parse("2026-11-15T19:00:00Z"));
+
+        budgets.get(0).setIconId("cafe");
+        budgets.get(0).setCategoryId("cafe");
+
+        mockMvc.perform(get("/v1/expenses").param("month", "2026-11"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].categoryId").value("food"))
+                .andExpect(jsonPath("$.items[0].iconId").value("food"));
+    }
+
+    @Test
     @DisplayName("GET /v1/expenses/{id}, /categories and /config enforce access and return metadata")
     void detailCategoriesAndConfig_WorkAsSpecified() throws Exception {
         Expense splitByBob = seedExpense(USER_B, "Cab", 40_000L, PaymentMode.CREDIT_CARD, "travel",
@@ -212,6 +227,22 @@ class ExpensesReadServiceAndControllerTest {
                 .andExpect(jsonPath("$.paymentModeToSource.DEBIT_CARD").value("INCOME"))
                 .andExpect(jsonPath("$.paymentModeToSource.CREDIT_CARD").value("INCOME"))
                 .andExpect(jsonPath("$.splitTypes.length()").value(2));
+    }
+
+    @Test
+    @DisplayName("GET /v1/expenses/categories for a previous month returns only recurring (carryForward) categories")
+    void categoriesForPreviousMonth_ReturnsRecurringOnly() throws Exception {
+        Budget recurringTravel = new Budget(USER_A, "Travel", "travel", "travel", 250_000L, "INR",
+                BudgetSource.INCOME, 11, 2026, true, null);
+        recurringTravel.setId(UUID.randomUUID());
+        budgets.add(recurringTravel);
+
+        // Month 2026-10 is before fixedClock (2026-11). Only recurring Travel should appear (not Food or Others).
+        mockMvc.perform(get("/v1/expenses/categories").param("month", "2026-10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.categories.length()").value(1))
+                .andExpect(jsonPath("$.categories[0].categoryId").value("travel"))
+                .andExpect(jsonPath("$.categories[0].name").value("Travel"));
     }
 
     private Expense seedExpense(
@@ -324,6 +355,14 @@ class ExpensesReadServiceAndControllerTest {
                         int month = (Integer) args[2];
                         return budgets.stream()
                                 .filter(b -> b.getUserId().equals(uid) && b.getYear() == year && b.getMonth() == month)
+                                .toList();
+                    }
+                    if ("findByUserIdAndCarryForwardTrueOrderByYearDescMonthDescCreatedAtAscIdAsc".equals(method.getName())) {
+                        UUID uid = (UUID) args[0];
+                        return budgets.stream()
+                                .filter(b -> b.getUserId().equals(uid) && b.isCarryForward())
+                                .sorted(Comparator.comparingInt(Budget::getYear).reversed()
+                                        .thenComparing(Comparator.comparingInt(Budget::getMonth).reversed()))
                                 .toList();
                     }
                     throw new UnsupportedOperationException("Unimplemented BudgetRepository method: " + method.getName());

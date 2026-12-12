@@ -15,7 +15,10 @@ public class BudgetsProperties {
     private List<String> iconAllowlist = new ArrayList<>(List.of(
             "food", "groceries", "shopping", "travel",
             "transport", "entertainment", "healthcare", "education",
-            "bills", "rent", "personal_care", "others"
+            "bills", "rent", "personal_care", "fitness", "pets",
+            "gifts", "subscriptions", "cafe", "fuel", "kids",
+            "insurance", "savings", "charity", "utilities", "phone",
+            "clothing", "others"
     ));
     private int mutationsPerMinute = 30;
 

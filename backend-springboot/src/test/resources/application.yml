@@ -19,6 +19,8 @@ management:
         include: health,info
 
 app:
+  budgets:
+    seed-alerts-on-startup: false
   jwt:
     secret: test_jwt_secret_key_minimum_256_bits_length_for_hmac_sha256_tests!
     access-token-expiration-ms: 3600000

@@ -28,8 +28,18 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
+        // Native RN often omits Origin; keep LAN/simulator/prod HTTPS patterns for Expo web & devices.
         registry.addEndpoint("/ws")
-                .setAllowedOriginPatterns("http://localhost:*", "http://127.0.0.1:*", "http://10.0.2.2:*", "expensio://*");
+                .setAllowedOriginPatterns(
+                        "http://localhost:*",
+                        "http://127.0.0.1:*",
+                        "http://10.0.2.2:*",
+                        "http://10.*.*.*:*",
+                        "http://192.168.*.*:*",
+                        "http://172.16.*.*:*",
+                        "https://*:*",
+                        "expensio://*"
+                );
     }
 
     @Override

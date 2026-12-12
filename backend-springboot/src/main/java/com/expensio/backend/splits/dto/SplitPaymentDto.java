@@ -4,6 +4,7 @@ import com.expensio.backend.splits.domain.SplitPaymentMethod;
 import com.expensio.backend.splits.domain.SplitPaymentStatus;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 public record SplitPaymentDto(
@@ -22,6 +23,7 @@ public record SplitPaymentDto(
         UUID reversesPaymentId,
         String proofRef,
         String note,
+        LocalDate paymentDate,
         Instant expiresAt,
         Instant createdAt
 ) {

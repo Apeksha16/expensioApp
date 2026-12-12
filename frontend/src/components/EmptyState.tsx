@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { PrimaryButton } from './PrimaryButton';
-import { colors, layout, radius, spacing, typography } from '../theme';
+import { colors, fontFamilies, layout, radius, spacing, typography } from '../theme';
 
 interface EmptyStateProps {
   icon: keyof typeof Ionicons.glyphMap;
@@ -28,7 +28,7 @@ export function EmptyState({
   return (
     <View style={[styles.card, compact && styles.cardCompact, style]}>
       <View style={[styles.iconTile, compact && styles.iconTileCompact]}>
-        <Ionicons name={icon} size={compact ? 20 : 24} color={colors.accent} />
+        <Ionicons name={icon} size={compact ? 20 : 24} color={colors.accentDark} />
       </View>
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.description}>{description}</Text>
@@ -49,9 +49,9 @@ export function EmptyState({
 const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.xl,
+    borderRadius: radius.xxl,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.surfaceInnerBorder,
     paddingVertical: spacing.lg,
     paddingHorizontal: layout.cardPadding,
     alignItems: 'center',
@@ -66,7 +66,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: radius.md,
-    backgroundColor: colors.accentSoft,
+    backgroundColor: colors.toneLimeBg,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: spacing.xxs,
@@ -78,6 +78,7 @@ const styles = StyleSheet.create({
   },
   title: {
     ...typography.rowTitle,
+    fontFamily: fontFamilies.bold,
     color: colors.textPrimary,
     textAlign: 'center',
   },

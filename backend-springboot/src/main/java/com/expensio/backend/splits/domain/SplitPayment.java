@@ -2,6 +2,7 @@ package com.expensio.backend.splits.domain;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
@@ -52,6 +53,9 @@ public class SplitPayment {
 
     @Column(name = "expires_at")
     private Instant expiresAt;
+
+    @Column(name = "payment_date")
+    private LocalDate paymentDate;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -119,6 +123,8 @@ public class SplitPayment {
     public String getProofRef() { return proofRef; }
     public String getNote() { return note; }
     public Instant getExpiresAt() { return expiresAt; }
+    public LocalDate getPaymentDate() { return paymentDate; }
+    public void setPaymentDate(LocalDate paymentDate) { this.paymentDate = paymentDate; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

@@ -20,6 +20,8 @@ public interface BudgetRepository extends JpaRepository<Budget, UUID> {
 
     List<Budget> findByUserIdAndYearAndMonthOrderByCreatedAtAscIdAsc(UUID userId, int year, int month);
 
+    List<Budget> findByUserIdAndCarryForwardTrueOrderByYearDescMonthDescCreatedAtAscIdAsc(UUID userId);
+
     @Query("""
             SELECT COALESCE(SUM(b.amountMinor), 0)
             FROM Budget b
@@ -55,6 +57,8 @@ public interface BudgetRepository extends JpaRepository<Budget, UUID> {
             @Param("month") int month,
             @Param("excludeId") UUID excludeId
     );
+
+    List<Budget> findByYearAndMonth(int year, int month);
 
     List<Budget> findByYearAndMonthAndCarryForwardTrue(int year, int month);
 

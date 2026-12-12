@@ -145,11 +145,25 @@ public class AuthService {
         if (existingUserOpt.isPresent()) {
             User existing = existingUserOpt.get();
             if (existing.getStatusEnum() == AccountStatus.ACTIVE) {
-                // Return generic response without revealing account existence
+                // Anti-enumeration: same messaging as a new signup, but issue a *real* OTP
+                // challenge. A random fake challengeId previously made correct emailed codes
+                // fail verification with "Invalid or expired OTP challenge".
                 log.info("Signup attempted for already registered email: {}", normalizedEmail);
-                return new OtpResponse(UUID.randomUUID().toString(), 300, 60, "If your email is eligible, a verification code has been sent.");
+                OtpService.OtpChallengeResult challenge = otpService.startChallenge(
+                        OtpService.TARGET_EMAIL,
+                        normalizedEmail,
+                        OtpService.PURPOSE_EMAIL_VERIFICATION,
+                        ipAddress,
+                        deviceId
+                );
+                return new OtpResponse(
+                        challenge.getChallengeId(),
+                        challenge.getExpiresInSeconds(),
+                        challenge.getResendCooldownSeconds(),
+                        "If your email is eligible, a verification code has been sent."
+                );
             }
-            // If in pending verification state, update credentials and resend OTP
+            // Pending verification / onboarding: update credentials and resend OTP
             String hashedPwd = passwordEncoder.encode(request.getPassword());
             credentialRepository.findByUserId(existing.getId()).ifPresentOrElse(
                     cred -> {

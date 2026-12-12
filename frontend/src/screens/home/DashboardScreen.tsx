@@ -5,12 +5,12 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '../../components/Avatar';
+import { NotificationBell } from '../../components/NotificationBell';
 import { ScreenStatusBar } from '../../components/ScreenStatusBar';
 import { TransactionItem } from '../../components/TransactionItem';
-import type { AppModule } from '../../data/modules';
+import { FRIENDS_CONFIG } from '../../config/friendsConfig';
 import { useApp } from '../../context/AppContext';
 import type { MainTabParamList } from '../../navigation/MainTabs';
-import { moduleRegistryService } from '../../services/moduleRegistryService';
 import { fontFamilies, colors, layout, radius, shadows, spacing, typography } from '../../theme';
 import { formatINR, getGreeting } from '../../utils/format';
 
@@ -19,19 +19,13 @@ type Props = BottomTabScreenProps<MainTabParamList, 'Home'>;
 export function DashboardScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
-  const { profileState, profile, transactions } = useApp();
+  const { profileState, profile, transactions, friendCounts } = useApp();
   const displayName = [profileState.firstName, profileState.lastName].filter(Boolean).join(' ').trim();
   const firstName = profileState.firstName.trim() || displayName.split(/\s+/)[0] || 'there';
-  const preferredModules = profileState.preferredModuleIds
-    .map((id) => moduleRegistryService.getModuleById(id))
-    .filter((module): module is AppModule => module !== undefined && module.available);
 
-  const openModule = (module: AppModule) => {
-    if (module.route === 'Add') {
-      navigation.navigate('Add', { type: 'expense' });
-      return;
-    }
-    navigation.navigate(module.route as never);
+  const openFriends = () => {
+    if (!FRIENDS_CONFIG.FRIENDS_ENABLED) return;
+    navigation.navigate('Friends');
   };
 
   const todayLabel = new Date().toLocaleDateString(undefined, {
@@ -76,6 +70,8 @@ export function DashboardScreen({ navigation }: Props) {
             <Text style={styles.greeting}>{getGreeting()}</Text>
             <Text style={styles.name} numberOfLines={1}>{firstName}<Text style={styles.wave}> 👋</Text></Text>
           </View>
+          <View style={styles.topActions}>
+          <NotificationBell onPress={() => navigation.navigate('Budgets', { screen: 'Notifications' })} />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Open profile"
@@ -90,6 +86,7 @@ export function DashboardScreen({ navigation }: Props) {
             />
             <View style={styles.avatarDot} />
           </Pressable>
+          </View>
         </View>
 
         <View style={styles.heroCard}>
@@ -135,11 +132,11 @@ export function DashboardScreen({ navigation }: Props) {
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Add income"
-              onPress={() => navigation.navigate('Add', { type: 'income' })}
+              accessibilityLabel="Open budgets"
+              onPress={() => navigation.navigate('Budgets')}
               style={({ pressed }) => [styles.secondaryAction, pressed && styles.pressed]}
             >
-              <Ionicons name="trending-up-outline" size={19} color={colors.white} />
+              <Ionicons name="pie-chart" size={19} color={colors.white} />
             </Pressable>
           </View>
           <View pointerEvents="none" style={styles.heroDecoration}>
@@ -148,55 +145,33 @@ export function DashboardScreen({ navigation }: Props) {
           </View>
         </View>
 
-        <View style={styles.section}>
-          <View style={styles.sectionHeading}>
-            <View>
-              <Text style={styles.sectionTitle}>Your space</Text>
-              <Text style={styles.sectionSubtitle}>The tools you use most</Text>
-            </View>
+        {FRIENDS_CONFIG.FRIENDS_ENABLED ? (
+          <View style={styles.section}>
             <Pressable
               accessibilityRole="button"
-              onPress={() => navigation.navigate('AdditionalModules')}
-              style={styles.seeAllButton}
+              accessibilityLabel={
+                friendCounts.incoming > 0
+                  ? `Friends, ${friendCounts.incoming} pending request${friendCounts.incoming === 1 ? '' : 's'}`
+                  : 'Friends'
+              }
+              onPress={openFriends}
+              style={({ pressed }) => [styles.friendsTab, pressed && styles.pressed]}
             >
-              <Text style={styles.seeAllText}>All modules</Text>
-              <Ionicons name="arrow-forward" size={14} color={colors.accent} />
+              <View style={styles.friendsTabIcon}>
+                <Ionicons name="person-add" size={21} color={colors.accentDark} />
+              </View>
+              <View style={styles.friendsTabCopy}>
+                <Text style={styles.friendsTabTitle}>Friends</Text>
+                <Text style={styles.friendsTabSubtitle}>
+                  {friendCounts.incoming > 0
+                    ? `${friendCounts.incoming} pending request${friendCounts.incoming === 1 ? '' : 's'}`
+                    : 'Open your friends module'}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.heroTextMuted} />
             </Pressable>
           </View>
-
-          <View style={styles.moduleGrid}>
-            {preferredModules.map((module, index) => (
-              <Pressable
-                key={module.id}
-                accessibilityRole="button"
-                accessibilityLabel={module.name}
-                onPress={() => openModule(module)}
-                style={({ pressed }) => [
-                  styles.moduleTile,
-                  index === 0 && styles.moduleTileFeatured,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <View style={[styles.moduleIcon, index === 0 && styles.moduleIconFeatured]}>
-                  <Ionicons
-                    name={module.icon as keyof typeof Ionicons.glyphMap}
-                    size={21}
-                    color={index === 0 ? colors.accentDark : colors.accent}
-                  />
-                </View>
-                <Text numberOfLines={1} style={[styles.moduleLabel, index === 0 && styles.moduleLabelFeatured]}>
-                  {module.name}
-                </Text>
-                <Ionicons
-                  name="chevron-forward"
-                  size={15}
-                  color={index === 0 ? colors.heroTextMuted : colors.textTertiary}
-                  style={styles.moduleArrow}
-                />
-              </Pressable>
-            ))}
-          </View>
-        </View>
+        ) : null}
 
         <View style={styles.section}>
           <View style={styles.sectionHeading}>
@@ -270,6 +245,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   topbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
+  topActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   greetingCopy: { flex: 1, minWidth: 0, gap: 1 },
   greeting: { ...typography.captionMedium, color: colors.textSecondary },
   name: { ...typography.h2, color: colors.textPrimary },
@@ -306,14 +282,27 @@ const styles = StyleSheet.create({
   sectionSubtitle: { ...typography.caption, color: colors.textTertiary, marginTop: 3 },
   seeAllButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: spacing.xs },
   seeAllText: { ...typography.captionMedium, color: colors.accent },
-  moduleGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  moduleTile: { position: 'relative', width: '30%', flexBasis: '30%', flexGrow: 0, minWidth: 0, minHeight: 92, justifyContent: 'space-between', padding: spacing.sm, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  moduleTileFeatured: { backgroundColor: colors.accent, borderColor: colors.accent },
-  moduleIcon: { width: 36, height: 36, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accentSoft },
-  moduleIconFeatured: { backgroundColor: colors.surprise },
-  moduleLabel: { ...typography.captionMedium, color: colors.textPrimary, marginTop: spacing.sm },
-  moduleLabelFeatured: { color: colors.white },
-  moduleArrow: { position: 'absolute', right: spacing.xs, top: spacing.xs },
+  friendsTab: {
+    minHeight: 72,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.lg,
+    backgroundColor: colors.accent,
+  },
+  friendsTabIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surprise,
+  },
+  friendsTabCopy: { flex: 1, minWidth: 0, gap: 2 },
+  friendsTabTitle: { ...typography.bodySemibold, color: colors.white },
+  friendsTabSubtitle: { ...typography.caption, color: colors.heroTextMuted },
   activityCard: { paddingHorizontal: spacing.md, borderRadius: radius.xl, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 54 },
   emptyActivity: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderRadius: radius.xl, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },

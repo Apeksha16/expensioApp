@@ -138,9 +138,9 @@ class GuestServiceAndControllerTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"name\":\"Guest " + i + "\",\"username\":\"Guest_" + i + "\"}"))
                     .andExpect(status().isCreated())
-                    .andExpect(jsonPath("$.guest.isGuest").value(true))
-                    .andExpect(jsonPath("$.guest.username").value("guest_" + i))
-                    .andExpect(jsonPath("$.friendshipId").isNotEmpty());
+                    .andExpect(jsonPath("$.data.guest.isGuest").value(true))
+                    .andExpect(jsonPath("$.data.guest.username").value("guest_" + i))
+                    .andExpect(jsonPath("$.data.friendshipId").isNotEmpty());
         }
 
         // 6th guest fails
@@ -153,9 +153,9 @@ class GuestServiceAndControllerTest {
         // List guests returns count=5, limit=5
         mockMvc.perform(get("/api/v1/friends/guests"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.guests", hasSize(5)))
-                .andExpect(jsonPath("$.count").value(5))
-                .andExpect(jsonPath("$.limit").value(5));
+                .andExpect(jsonPath("$.data.guests", hasSize(5)))
+                .andExpect(jsonPath("$.data.count").value(5))
+                .andExpect(jsonPath("$.data.limit").value(5));
 
         // Duplicate username with different casing (after freeing cap or under limit)
         properties.setGuestCap(10);
@@ -188,7 +188,7 @@ class GuestServiceAndControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"avatarId\":\"avatar_3\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.avatarId").value("avatar_3"));
+                .andExpect(jsonPath("$.data.avatarId").value("avatar_3"));
 
         // Non-owner edit, avatar, and retire all fail
         activeCaller.set(OTHER_USER_ID);
@@ -212,7 +212,7 @@ class GuestServiceAndControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"Updated Guest\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.displayName").value("Updated Guest"));
+                .andExpect(jsonPath("$.data.displayName").value("Updated Guest"));
 
         // Retire blocked when UNKNOWN or OUTSTANDING
         policyDecision = ObligationDecision.UNKNOWN;
@@ -228,7 +228,7 @@ class GuestServiceAndControllerTest {
         // Retire succeeds when CLEAR, removes friendship, preserves retired guest row
         policyDecision = ObligationDecision.CLEAR;
         mockMvc.perform(delete("/api/v1/friends/guests/" + guestId))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk());
 
         assertThat(guests.get(guestId).isRetired()).isTrue();
         assertThat(friendships).isEmpty();

@@ -6,20 +6,28 @@ import type {
   ParticipantSnapshot,
   SearchCandidate,
 } from '../types';
+import {
+  FRIENDS_VALIDATION,
+  normalizeGuestName,
+  normalizeGuestUsername,
+  normalizeSearchQuery,
+  stripUnsafeText,
+} from './friendsValidation';
 
 const FRIEND_PALETTE = ['#146B45', '#D97706', '#7C3AED', '#2563EB', '#DB2777'] as const;
 
 /**
- * Strips Unicode bidirectional control characters and zero-width characters
+ * Strips Unicode bidirectional / zero-width / ISO control characters
  * so user-supplied display names / handles cannot spoof another identity or break layout.
  */
-export function sanitizeDisplayText(value: string, maxLength = 60): string {
-  return value
-    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\u061C\uFEFF]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxLength);
+export function sanitizeDisplayText(
+  value: string,
+  maxLength: number = FRIENDS_VALIDATION.NAME_MAX,
+): string {
+  return stripUnsafeText(value).slice(0, maxLength);
 }
+
+export { normalizeGuestName, normalizeGuestUsername, normalizeSearchQuery };
 
 export function getInitials(name: string, fallback = 'FR'): string {
   const safeName = sanitizeDisplayText(name);
@@ -32,11 +40,11 @@ export function getInitials(name: string, fallback = 'FR'): string {
 }
 
 export function suggestUsernameSlug(displayName: string): string {
-  return sanitizeDisplayText(displayName)
+  return sanitizeDisplayText(displayName, FRIENDS_VALIDATION.NAME_MAX)
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 24);
+    .replace(/[^a-z0-9_.-]+/g, '_')
+    .replace(/^[_.-]+|[_.-]+$/g, '')
+    .slice(0, FRIENDS_VALIDATION.USERNAME_MAX);
 }
 
 export function hashToneIndex(seed: string, count: number): number {
@@ -50,7 +58,7 @@ export function hashToneIndex(seed: string, count: number): number {
 }
 
 export function normalizeHandle(username: string): string {
-  return sanitizeDisplayText(username, 32).replace(/^@+/, '');
+  return normalizeGuestUsername(username);
 }
 
 export function formatHandle(username: string): string {
@@ -123,7 +131,7 @@ export function filterFriendshipsByQuery(
   items: readonly Friendship[],
   query: string,
 ): Friendship[] {
-  const needle = query.trim().toLowerCase().replace(/^@+/, '');
+  const needle = normalizeSearchQuery(query).toLowerCase().replace(/^@+/, '');
   if (!needle) return items as Friendship[];
 
   return items.filter((item) => {

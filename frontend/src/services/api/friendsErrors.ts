@@ -64,15 +64,53 @@ function extractFieldErrors(data: Record<string, unknown> | null, code?: string,
   if (typeof rawFields?.name === 'string') fieldErrors.name = rawFields.name;
   if (typeof rawFields?.displayName === 'string' && !fieldErrors.name) fieldErrors.name = rawFields.displayName;
   if (typeof rawFields?.username === 'string') fieldErrors.username = rawFields.username;
+  if (typeof rawFields?.avatarId === 'string') fieldErrors.avatarId = rawFields.avatarId;
 
   if (!fieldErrors.username && (code === 'USERNAME_TAKEN' || code === 'DUPLICATE_USERNAME' || code === 'GUEST_USERNAME_TAKEN')) {
-    fieldErrors.username = message || 'This username is already taken.';
+    fieldErrors.username = message || 'This username is unavailable.';
   }
   if (!fieldErrors.name && code === 'INVALID_DISPLAY_NAME') {
     fieldErrors.name = message || 'Enter a valid display name.';
   }
+  if (!fieldErrors.avatarId && code === 'INVALID_AVATAR') {
+    fieldErrors.avatarId = message || 'Pick a valid avatar.';
+  }
 
   return Object.keys(fieldErrors).length > 0 ? fieldErrors : undefined;
+}
+
+function messageForConflictCode(code: string | undefined, fallback: string): string {
+  switch (code) {
+    case 'RELATIONSHIP_EXISTS':
+      return 'You already have a relationship with this person.';
+    case 'FRIEND_LIMIT_REACHED':
+      return 'You have reached your friend limit.';
+    case 'TARGET_FRIEND_LIMIT_REACHED':
+      return 'This person cannot accept more friends right now.';
+    case 'GUEST_LIMIT_REACHED':
+      return 'You have reached your guest limit.';
+    case 'OUTSTANDING_SPLIT_OBLIGATIONS':
+    case 'UNSETTLED_OBLIGATIONS':
+    case 'DEBT_BLOCKED':
+      return 'Settle outstanding splits before removing this friend.';
+    default:
+      return fallback;
+  }
+}
+
+function messageForValidationCode(code: string | undefined, fallback: string): string {
+  switch (code) {
+    case 'SELF_FRIEND_REQUEST':
+      return 'You cannot send a friend request to yourself.';
+    case 'GUEST_CANNOT_BE_REQUESTED':
+      return 'Guest profiles cannot receive friend requests.';
+    case 'INVALID_AVATAR':
+      return 'Pick a valid avatar.';
+    case 'VALIDATION_ERROR':
+      return fallback || 'Check your input and try again.';
+    default:
+      return fallback;
+  }
 }
 
 function defaultMessageForKind(kind: FriendsErrorKind): string {
@@ -152,11 +190,12 @@ export function normalizeFriendsError(error: unknown): FriendsApiError {
     if (error.status === 409) {
       const blockedByDebt =
         code === 'UNSETTLED_OBLIGATIONS'
+        || code === 'OUTSTANDING_SPLIT_OBLIGATIONS'
         || code === 'DEBT_BLOCKED'
         || data?.blockedByDebt === true;
       const unsettledAmount = typeof data?.unsettledAmount === 'number' ? data.unsettledAmount : undefined;
       const splitTitle = typeof data?.splitTitle === 'string' ? data.splitTitle : undefined;
-      const message = error.message || defaultMessageForKind('409');
+      const message = messageForConflictCode(code, error.message || defaultMessageForKind('409'));
       return new FriendsApiError({
         kind: '409',
         status: 409,
@@ -167,6 +206,18 @@ export function normalizeFriendsError(error: unknown): FriendsApiError {
         blockedByDebt,
         unsettledAmount,
         splitTitle,
+      });
+    }
+
+    if (error.status === 422 || error.status === 400) {
+      const message = messageForValidationCode(code, error.message || defaultMessageForKind('unknown'));
+      return new FriendsApiError({
+        kind: 'unknown',
+        status: error.status,
+        code,
+        action: 'none',
+        message,
+        fieldErrors: extractFieldErrors(data, code, message),
       });
     }
 

@@ -15,7 +15,9 @@ public class FriendsProperties {
     private ObligationDecision splitObligationStubDecision = ObligationDecision.UNKNOWN;
     private Search search = new Search();
     private RateLimit rateLimit = new RateLimit();
+    /** Cartoon presets used by the mobile app, plus legacy avatar_N IDs. */
     private List<String> avatarAllowlist = new ArrayList<>(List.of(
+            "oliver", "maya", "leo", "zara", "finn", "sam", "chloe", "kai",
             "avatar_1", "avatar_2", "avatar_3", "avatar_4",
             "avatar_5", "avatar_6", "avatar_7", "avatar_8",
             "avatar_9", "avatar_10", "avatar_11", "avatar_12"

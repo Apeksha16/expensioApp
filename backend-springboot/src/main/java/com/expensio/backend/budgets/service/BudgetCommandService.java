@@ -10,6 +10,7 @@ import com.expensio.backend.budgets.dto.UpdateBudgetRequest;
 import com.expensio.backend.budgets.exception.BudgetApiException;
 import com.expensio.backend.budgets.exception.BudgetErrorCode;
 import com.expensio.backend.budgets.policy.BudgetExpenseProvider;
+import com.expensio.backend.budgets.realtime.BudgetMonthSignal;
 import com.expensio.backend.budgets.repository.BudgetAuditLogRepository;
 import com.expensio.backend.budgets.repository.BudgetRepository;
 import com.expensio.backend.friends.config.FriendsRateLimiter;
@@ -35,6 +36,20 @@ public class BudgetCommandService {
     private final BudgetReadService budgetReadService;
     private final BudgetsProperties properties;
     private final FriendsRateLimiter rateLimiter;
+    private BudgetMonthSignal budgetMonthSignal;
+    private BudgetAlertService budgetAlertService;
+
+    @Autowired(required = false)
+    public void setBudgetAlertService(BudgetAlertService budgetAlertService) {
+        this.budgetAlertService = budgetAlertService;
+    }
+
+    private void evaluateMonth(UUID userId, int month, int year) {
+        if (budgetAlertService == null) {
+            return;
+        }
+        budgetAlertService.evaluateUserMonth(userId, year, month);
+    }
 
     public BudgetCommandService(
             UserRepository userRepository,
@@ -66,6 +81,17 @@ public class BudgetCommandService {
         this.budgetReadService = budgetReadService;
         this.properties = properties;
         this.rateLimiter = rateLimiter;
+    }
+
+    @Autowired(required = false)
+    public void setBudgetMonthSignal(BudgetMonthSignal budgetMonthSignal) {
+        this.budgetMonthSignal = budgetMonthSignal;
+    }
+
+    private void signal(UUID userId, int month, int year) {
+        if (budgetMonthSignal != null) {
+            budgetMonthSignal.monthChanged(userId, month, year);
+        }
     }
 
     @Transactional
@@ -110,6 +136,8 @@ public class BudgetCommandService {
         writeAuditLog(userId, "BUDGET_CREATED", saved.getId(),
                 "source=" + saved.getSource() + ",amountMinor=" + saved.getAmountMinor()
                         + ",period=" + saved.getYear() + "-" + saved.getMonth());
+        signal(userId, saved.getMonth(), saved.getYear());
+        evaluateMonth(userId, saved.getMonth(), saved.getYear());
 
         long spent = expenseProvider.getSpentMinorByBudget(userId, saved.getYear(), saved.getMonth())
                 .getOrDefault(saved.getId(), 0L);
@@ -164,6 +192,8 @@ public class BudgetCommandService {
 
         writeAuditLog(userId, "BUDGET_UPDATED", saved.getId(),
                 "source=" + saved.getSource() + ",amountMinor=" + saved.getAmountMinor());
+        signal(userId, saved.getMonth(), saved.getYear());
+        evaluateMonth(userId, saved.getMonth(), saved.getYear());
 
         long spent = expenseProvider.getSpentMinorByBudget(userId, saved.getYear(), saved.getMonth())
                 .getOrDefault(saved.getId(), 0L);
@@ -186,6 +216,7 @@ public class BudgetCommandService {
 
         writeAuditLog(userId, "BUDGET_DELETED", budgetId,
                 "source=" + budget.getSource() + ",period=" + budget.getYear() + "-" + budget.getMonth());
+        signal(userId, budget.getMonth(), budget.getYear());
     }
 
     @Transactional
@@ -206,6 +237,12 @@ public class BudgetCommandService {
         }
 
         writeAuditLog(userId, "PARTICIPANT_SHARE_ASSIGNED", expenseId, "budgetId=" + budgetId);
+        if (budgetId != null) {
+            budgetRepository.findById(budgetId).ifPresent(budget -> {
+                signal(userId, budget.getMonth(), budget.getYear());
+                evaluateMonth(userId, budget.getMonth(), budget.getYear());
+            });
+        }
     }
 
     private String validateAvailableFunds(

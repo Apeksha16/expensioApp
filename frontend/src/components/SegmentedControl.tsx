@@ -23,7 +23,8 @@ interface SegmentedControlProps<T extends string> {
   options: readonly SegmentOption<T>[];
   value: T;
   onChange: (next: T) => void;
-  variant?: 'subtle' | 'primary';
+  /** `hero` sits on the dark auth background above the cream card. */
+  variant?: 'subtle' | 'primary' | 'hero';
   style?: ViewStyle;
 }
 
@@ -35,11 +36,14 @@ export function SegmentedControl<T extends string>({
   style,
 }: SegmentedControlProps<T>) {
   const isPrimary = variant === 'primary';
-  const [containerWidth, setContainerWidth] = useState(0);
+  const isHero = variant === 'hero';
+  const [segmentWidth, setSegmentWidth] = useState(0);
+  const [ready, setReady] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
 
   const selectedIndex = Math.max(0, options.findIndex((o) => o.key === value));
   const slideAnim = useRef(new Animated.Value(selectedIndex)).current;
+  const didLayoutRef = useRef(false);
 
   useEffect(() => {
     let mounted = true;
@@ -54,6 +58,13 @@ export function SegmentedControl<T extends string>({
   }, []);
 
   useEffect(() => {
+    // Jump without animation on first layout so the pill never paints mid-slide.
+    if (!ready) return;
+    if (!didLayoutRef.current) {
+      didLayoutRef.current = true;
+      slideAnim.setValue(selectedIndex);
+      return;
+    }
     if (reduceMotion) {
       slideAnim.setValue(selectedIndex);
       return;
@@ -64,26 +75,38 @@ export function SegmentedControl<T extends string>({
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
-  }, [reduceMotion, selectedIndex, slideAnim]);
+  }, [ready, reduceMotion, selectedIndex, slideAnim]);
 
   const innerPadding = spacing.xxs;
-  const segmentWidth =
-    containerWidth > innerPadding * 2 && options.length > 0
-      ? (containerWidth - innerPadding * 2) / options.length
-      : 0;
 
   return (
     <View
       accessibilityRole="tablist"
-      onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
-      style={[styles.track, isPrimary && styles.trackPrimary, style]}
+      onLayout={(e) => {
+        const width = e.nativeEvent.layout.width;
+        const next = width > innerPadding * 2 && options.length > 0
+          ? (width - innerPadding * 2) / options.length
+          : 0;
+        if (next > 0 && next !== segmentWidth) {
+          setSegmentWidth(next);
+          setReady(true);
+        }
+      }}
+      style={[
+        styles.track,
+        isPrimary && styles.trackPrimary,
+        isHero && styles.trackHero,
+        !ready && styles.trackPending,
+        style,
+      ]}
     >
-      {segmentWidth > 0 ? (
+      {ready && segmentWidth > 0 ? (
         <Animated.View
           pointerEvents="none"
           style={[
             styles.indicator,
             isPrimary && styles.indicatorPrimary,
+            isHero && styles.indicatorHero,
             {
               width: segmentWidth,
               transform: [
@@ -120,7 +143,14 @@ export function SegmentedControl<T extends string>({
               style={[
                 styles.label,
                 isPrimary && styles.labelPrimary,
-                active && (isPrimary ? styles.labelPrimaryActive : styles.labelActive),
+                isHero && styles.labelHero,
+                active && (
+                  isHero
+                    ? styles.labelHeroActive
+                    : isPrimary
+                      ? styles.labelPrimaryActive
+                      : styles.labelActive
+                ),
               ]}
             >
               {option.label}
@@ -152,10 +182,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     position: 'relative',
+    overflow: 'hidden',
+  },
+  trackPending: {
+    // Avoid a wrong-width pill flash before the first measure.
+    opacity: 0.99,
   },
   trackPrimary: {
     backgroundColor: colors.accentSoft,
     borderColor: colors.accentMuted,
+  },
+  trackHero: {
+    backgroundColor: colors.heroSurface,
+    borderColor: colors.heroBorder,
   },
   indicator: {
     position: 'absolute',
@@ -168,6 +207,9 @@ const styles = StyleSheet.create({
   },
   indicatorPrimary: {
     backgroundColor: colors.accentDark,
+  },
+  indicatorHero: {
+    backgroundColor: colors.surprise,
   },
   segment: {
     flex: 1,
@@ -187,12 +229,19 @@ const styles = StyleSheet.create({
   labelPrimary: {
     color: colors.accent,
   },
+  labelHero: {
+    color: colors.heroTextMuted,
+  },
   labelActive: {
     color: colors.accentDark,
     fontFamily: fontFamilies.bold,
   },
   labelPrimaryActive: {
     color: colors.textInverse,
+    fontFamily: fontFamilies.bold,
+  },
+  labelHeroActive: {
+    color: colors.accentDark,
     fontFamily: fontFamilies.bold,
   },
   badge: {

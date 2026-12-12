@@ -11,6 +11,7 @@ import com.expensio.backend.friends.repository.ParticipantRepository;
 import com.expensio.backend.splits.exception.SplitApiException;
 import com.expensio.backend.splits.exception.SplitErrorCode;
 import com.expensio.backend.splits.repository.SplitGroupMemberRepository;
+import com.expensio.backend.user.AccountStatus;
 import com.expensio.backend.user.User;
 import com.expensio.backend.user.UserRepository;
 import org.springframework.stereotype.Component;
@@ -86,9 +87,98 @@ public class SplitParticipantResolver {
         }
         Optional<Friendship> friendship = friendshipRepository.findBetween(actorUserId, targetParticipantId);
         if (friendship.isPresent() && friendship.get().getStatus() == FriendshipStatus.ACCEPTED) {
+            User targetUser = findUserById(targetParticipantId);
+            if (targetUser != null && targetUser.getStatusEnum() != AccountStatus.ACTIVE) {
+                throw new SplitApiException(SplitErrorCode.INVALID_SPLIT_PARTICIPANT);
+            }
             return;
         }
         throw new SplitApiException(SplitErrorCode.INVALID_SPLIT_PARTICIPANT);
+    }
+
+    public Optional<FriendAccess> resolveFriendAccess(UUID userId, UUID friendId, boolean hasSharedHistory) {
+        if (userId == null || friendId == null || userId.equals(friendId)) {
+            return Optional.empty();
+        }
+        Optional<Friendship> friendship = friendshipRepository.findBetween(userId, friendId);
+        if (friendship.isPresent()) {
+            boolean accepted = friendship.get().getStatus() == FriendshipStatus.ACCEPTED;
+            if (!accepted && !hasSharedHistory) {
+                return Optional.empty();
+            }
+            User user = findUserById(friendId);
+            String name = user != null && user.getName() != null ? user.getName() : "User";
+            boolean accountActive = user == null || user.getStatusEnum() == AccountStatus.ACTIVE;
+            String status = !accountActive ? "BLOCKED" : (accepted ? "ACCEPTED" : "REMOVED");
+            return Optional.of(new FriendAccess(
+                    friendId,
+                    name,
+                    null,
+                    null,
+                    false,
+                    status,
+                    accepted && accountActive
+            ));
+        }
+
+        Optional<GuestProfile> guestOpt = guestRepository.findById(friendId);
+        if (guestOpt.isPresent()) {
+            GuestProfile guest = guestOpt.get();
+            if (userId.equals(guest.getOwnerUserId())) {
+                boolean active = guest.getRetiredAt() == null;
+                return Optional.of(new FriendAccess(
+                        friendId,
+                        guest.getName(),
+                        guest.getUsername(),
+                        guest.getAvatarId(),
+                        true,
+                        active ? "GUEST" : "REMOVED",
+                        active
+                ));
+            }
+            if (hasSharedHistory) {
+                return Optional.of(new FriendAccess(
+                        friendId,
+                        guest.getName(),
+                        guest.getUsername(),
+                        guest.getAvatarId(),
+                        true,
+                        "REMOVED",
+                        false
+                ));
+            }
+            return Optional.empty();
+        }
+
+        if (hasSharedHistory) {
+            User user = findUserById(friendId);
+            String name = user != null && user.getName() != null ? user.getName() : "User";
+            return Optional.of(new FriendAccess(friendId, name, null, null, false, "REMOVED", false));
+        }
+        return Optional.empty();
+    }
+
+    private User findUserById(UUID userId) {
+        if (userId == null) {
+            return null;
+        }
+        for (User u : userRepository.findAllById(List.of(userId))) {
+            if (userId.equals(u.getId())) {
+                return u;
+            }
+        }
+        return null;
+    }
+
+    public record FriendAccess(
+            UUID participantId,
+            String displayName,
+            String username,
+            String avatarId,
+            boolean isGuest,
+            String relationshipStatus,
+            boolean canSettle
+    ) {
     }
 
     public record ParticipantInfo(UUID id, String displayName, boolean isGuest) {

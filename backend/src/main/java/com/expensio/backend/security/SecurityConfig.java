@@ -45,12 +45,21 @@ public class SecurityConfig {
                                 "/actuator/health",
                                 "/actuator/info",
                                 "/v1/auth/**",
+                                "/api/v1/auth/**",
                                 "/v1/verification/**",
+                                "/api/v1/verification/**",
                                 "/v1/onboarding/config",
+                                "/api/v1/onboarding/config",
                                 "/h2-console/**"
                         ).permitAll()
-                        .requestMatchers("/v1/onboarding/**").hasAnyRole("ONBOARDING", "APPLICATION")
-                        .requestMatchers("/v1/users/**").hasRole("APPLICATION")
+                        .requestMatchers(
+                                "/v1/onboarding/**",
+                                "/api/v1/onboarding/**"
+                        ).hasAnyRole("ONBOARDING", "APPLICATION")
+                        .requestMatchers(
+                                "/v1/users/**",
+                                "/api/v1/users/**"
+                        ).hasRole("APPLICATION")
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

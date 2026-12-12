@@ -1,374 +1,682 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useCallback, useMemo, useState } from 'react';
+import { LinearGradient } from 'expo-linear-gradient';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
-  Modal,
-  Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import Animated, {
+  Easing,
+  Extrapolation,
+  FadeIn,
+  interpolate,
+  LinearTransition,
+  ReduceMotion,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { FriendRow } from '../../components/FriendRow';
-import { InputField } from '../../components/InputField';
-import { PrimaryButton } from '../../components/PrimaryButton';
+import { Avatar } from '../../components/Avatar';
+import { EmptyState } from '../../components/EmptyState';
 import { ScreenStatusBar } from '../../components/ScreenStatusBar';
-import { SectionHeader } from '../../components/SectionHeader';
-import { SplitBalanceHeader } from '../../components/SplitBalanceHeader';
-import { SplitListItem } from '../../components/SplitListItem';
 import { FRIENDS_CONFIG } from '../../config/friendsConfig';
 import { useApp } from '../../context/AppContext';
 import type { SplitStackParamList } from '../../navigation/SplitStack';
-import { colors, layout, radius, shadows, spacing, typography } from '../../theme';
-import { formatINR } from '../../utils/format';
-import { computeSplitBalances } from '../../utils/splits';
+import { splitsApi } from '../../services/api/splitsApi';
+import { colors, fontFamilies, radius, shadows, spacing, typography } from '../../theme';
+import type { SplitBalancesSummary, SplitExpenseRecord } from '../../types/splits';
+import { triggerLightHaptic } from '../../utils/haptics';
+import { budgetIconName } from '../budgets/budgetIcons';
+import { SettleUpSheet } from './SettleUpSheet';
+import { SplitsListSkeleton } from './SplitExpenseRowCard';
+import { SplitHeroCard } from './SplitHeroCard';
+import {
+  formatMinorToInr,
+  formatSplitDay,
+  getUserExpenseImpact,
+} from './splitFormat';
 
 type Props = NativeStackScreenProps<SplitStackParamList, 'SplitHome'>;
+
+const SCROLL_FADE = 32;
+const RECENT_LIMIT = 6;
+const contentIn = FadeIn.duration(220).easing(Easing.out(Easing.cubic)).reduceMotion(ReduceMotion.System);
+const listShift = LinearTransition.duration(240).easing(Easing.out(Easing.cubic)).reduceMotion(ReduceMotion.System);
 
 export function SplitHomeScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
-  const { friends, friendCounts, splitGroups, splits, prefetchFriends, addSplitGroup, updateSplitGroup, removeSplitGroup } = useApp();
+  const {
+    profile,
+    friends,
+    friendCounts,
+    splitBalances,
+    refreshSplitBalances,
+    prefetchFriends,
+  } = useApp();
+
+  const currentUserId = profile?.id ?? null;
+
+  const [balances, setBalances] = useState<SplitBalancesSummary | null>(splitBalances);
+  const [balancesLoading, setBalancesLoading] = useState(!splitBalances);
+  const [balancesError, setBalancesError] = useState('');
+  const [balancesStale, setBalancesStale] = useState(false);
+
+  const [expenses, setExpenses] = useState<SplitExpenseRecord[]>([]);
+  const [expensesLoading, setExpensesLoading] = useState(true);
+  const [expensesError, setExpensesError] = useState('');
+  const [showAllActivity, setShowAllActivity] = useState(false);
+
+  const [refreshing, setRefreshing] = useState(false);
+  const [settleSheetOpen, setSettleSheetOpen] = useState(false);
+
+  const generationRef = useRef(0);
+  const hasLoadedOnceRef = useRef(false);
+
+  useEffect(() => {
+    if (splitBalances && !balances) {
+      setBalances(splitBalances);
+      setBalancesLoading(false);
+    }
+  }, [balances, splitBalances]);
+
+  const loadAll = useCallback(async (mode: 'initial' | 'refresh' | 'silent' = 'initial') => {
+    const gen = ++generationRef.current;
+    if (mode === 'refresh') setRefreshing(true);
+    else if (mode === 'initial' && !hasLoadedOnceRef.current) {
+      setBalancesLoading(true);
+      setExpensesLoading(true);
+    }
+
+    const balancesTask = splitsApi.getBalances()
+      .then((res) => {
+        if (generationRef.current !== gen) return;
+        setBalances(res);
+        setBalancesError('');
+        setBalancesStale(false);
+      })
+      .catch((err: unknown) => {
+        if (generationRef.current !== gen) return;
+        setBalancesError(err instanceof Error ? err.message : 'Unable to load balances.');
+        if (balances) setBalancesStale(true);
+      })
+      .finally(() => {
+        if (generationRef.current === gen) setBalancesLoading(false);
+      });
+
+    const expensesTask = splitsApi.listExpenses()
+      .then((list) => {
+        if (generationRef.current !== gen) return;
+        setExpenses(list);
+        setExpensesError('');
+      })
+      .catch((err: unknown) => {
+        if (generationRef.current !== gen) return;
+        setExpensesError(err instanceof Error ? err.message : 'Unable to load activity.');
+      })
+      .finally(() => {
+        if (generationRef.current === gen) setExpensesLoading(false);
+      });
+
+    await Promise.all([balancesTask, expensesTask, refreshSplitBalances()]);
+    if (generationRef.current === gen) {
+      hasLoadedOnceRef.current = true;
+      setRefreshing(false);
+    }
+  }, [balances, refreshSplitBalances]);
+
+  const loadRef = useRef(loadAll);
+  loadRef.current = loadAll;
 
   useFocusEffect(
     useCallback(() => {
-      if (FRIENDS_CONFIG.FRIENDS_ENABLED) {
-        prefetchFriends();
-      }
+      if (FRIENDS_CONFIG.FRIENDS_ENABLED) prefetchFriends();
+      void loadRef.current(hasLoadedOnceRef.current ? 'silent' : 'initial');
     }, [prefetchFriends]),
   );
-  const [groupEditorOpen, setGroupEditorOpen] = useState(false);
-  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
-  const [groupName, setGroupName] = useState('');
-  const [selectedFriendIds, setSelectedFriendIds] = useState<string[]>([]);
-  const [groupError, setGroupError] = useState('');
-  const [savingGroup, setSavingGroup] = useState(false);
-  const balances = useMemo(
-    () => computeSplitBalances(splits, friends),
-    [splits, friends],
+
+  const sortedExpenses = useMemo(
+    () => [...expenses].sort((a, b) => {
+      const d = (b.expenseDate || '').localeCompare(a.expenseDate || '');
+      if (d !== 0) return d;
+      return (b.createdAt || '').localeCompare(a.createdAt || '');
+    }),
+    [expenses],
   );
 
-  const openGroupEditor = (groupId?: string) => {
-    const group = splitGroups.find((item) => item.id === groupId);
-    setEditingGroupId(group?.id ?? null);
-    setGroupName(group?.name ?? '');
-    setSelectedFriendIds(group?.friendIds ?? []);
-    setGroupError('');
-    setGroupEditorOpen(true);
-  };
+  const visibleExpenses = useMemo(
+    () => (showAllActivity ? sortedExpenses : sortedExpenses.slice(0, RECENT_LIMIT)),
+    [showAllActivity, sortedExpenses],
+  );
 
-  const saveGroup = async () => {
-    if (savingGroup) return;
-    setSavingGroup(true);
-    setGroupError('');
-    try {
-      if (editingGroupId) await updateSplitGroup(editingGroupId, { name: groupName, friendIds: selectedFriendIds });
-      else await addSplitGroup({ name: groupName, friendIds: selectedFriendIds });
-      setGroupEditorOpen(false);
-    } catch (saveError) {
-      setGroupError(saveError instanceof Error ? saveError.message : 'Unable to save this group on your device.');
-    } finally {
-      setSavingGroup(false);
-    }
-  };
+  const unsettledPeople = useMemo(
+    () => (balances?.people ?? [])
+      .filter((p) => p.netMinor !== 0)
+      .sort((a, b) => Math.abs(b.netMinor) - Math.abs(a.netMinor)),
+    [balances?.people],
+  );
 
-  const confirmRemoveGroup = (groupId: string, name: string) => {
-    const remove = () => {
-      void removeSplitGroup(groupId).catch((removeError: unknown) =>
-        setGroupError(removeError instanceof Error ? removeError.message : 'Unable to remove this group.'),
-      );
-    };
-    const message = `Remove "${name}" from your groups? Existing split transactions will be kept.`;
-    if (Platform.OS === 'web' && typeof globalThis.confirm === 'function') {
-      if (globalThis.confirm(message)) remove();
-      return;
-    }
-    Alert.alert('Remove group?', message, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: remove },
-    ]);
-  };
+  const friendAvatarById = useMemo(() => {
+    const map = new Map<string, string | null>();
+    for (const f of friends) map.set(f.id, f.avatarId ?? null);
+    return map;
+  }, [friends]);
+
+  const scrollY = useSharedValue(0);
+  const scrollSpan = useSharedValue(0);
+  const onPageScroll = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+      scrollSpan.value = event.contentSize.height - event.layoutMeasurement.height;
+    },
+  });
+  const topFadeStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(scrollY.value, [0, 20], [0, 1], Extrapolation.CLAMP),
+  }));
+  const bottomFadeStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(scrollSpan.value - scrollY.value, [0, 20], [0, 1], Extrapolation.CLAMP),
+  }));
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top + spacing.sm }]}>
+    <View style={[styles.screen, { paddingTop: insets.top + spacing.sm }]}>
       <ScreenStatusBar surface="light" focused={isFocused} />
+
       <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>Splits</Text>
-          <Text style={styles.subtitle}>Track who owes who</Text>
-        </View>
-        {FRIENDS_CONFIG.FRIENDS_ENABLED ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              friendCounts.incoming > 0
-                ? `Open Friends, ${friendCounts.incoming} incoming friend request${friendCounts.incoming === 1 ? '' : 's'}`
-                : 'Open Friends'
-            }
-            style={styles.iconBtn}
-            onPress={() => navigation.navigate('Friends')}
-          >
-            <Ionicons name="people-outline" size={20} color={colors.accent} />
-            {friendCounts.incoming > 0 ? (
-              <View style={styles.incomingBadge}>
-                <Text style={styles.incomingBadgeText}>
-                  {friendCounts.incoming > 9 ? '9+' : friendCounts.incoming}
-                </Text>
-              </View>
-            ) : null}
-          </Pressable>
-        ) : null}
+        <Text style={styles.title}>Splits</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Add split expense"
+          onPress={() => {
+            triggerLightHaptic();
+            navigation.navigate('CreateSplit');
+          }}
+          style={({ pressed }) => [styles.headerAddBtn, pressed && styles.pressed]}
+        >
+          <Ionicons name="add" size={24} color={colors.white} />
+        </Pressable>
       </View>
 
-      <ScrollView
-        keyboardShouldPersistTaps="always"
-        keyboardDismissMode="none"
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scroll}
-      >
-        <SplitBalanceHeader balances={balances} />
-
-        <PrimaryButton
-          title="+ Create Split"
-          onPress={() => navigation.navigate('CreateSplit')}
-        />
-
-        {balances.pending.length > 0 ? (
-          <View>
-            <SectionHeader title="Pending balances" />
-            <View style={styles.list}>
-              {balances.pending.map((item) => (
-                <FriendRow
-                  key={item.friendId}
-                  friend={{
-                    id: item.friendId,
-                    name: item.name,
-                    userId: '',
-                    initials: item.initials,
-                    color: item.color,
-                  }}
-                  rightLabel={
-                    item.amount > 0
-                      ? `owes you ${formatINR(item.amount)}`
-                      : `you owe ${formatINR(Math.abs(item.amount))}`
-                  }
-                  rightTone={item.amount > 0 ? 'owed' : 'owe'}
-                />
-              ))}
-            </View>
-          </View>
-        ) : null}
-
-        <View>
-          <SectionHeader
-            title="Your groups"
-            actionLabel="+ Add group"
-            onAction={() => openGroupEditor()}
-          />
-          {splitGroups.length ? (
-            <View style={styles.list}>
-              {splitGroups.map((group) => (
-                <View key={group.id} style={styles.groupCard}>
-                  <View style={styles.groupHeading}>
-                    <View style={styles.groupIcon}><Ionicons name="people-outline" size={19} color={colors.accent} /></View>
-                    <View style={styles.groupCopy}>
-                      <Text style={styles.groupName}>{group.name}</Text>
-                      <Text style={styles.groupMembers}>{group.friendIds.map((id) => friends.find((friend) => friend.id === id)?.name ?? 'Former friend').join(', ')}</Text>
-                    </View>
-                    <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${group.name}`} onPress={() => openGroupEditor(group.id)} hitSlop={8}>
-                      <Ionicons name="pencil-outline" size={18} color={colors.accent} />
-                    </Pressable>
-                    <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${group.name}`} onPress={() => confirmRemoveGroup(group.id, group.name)} hitSlop={8}>
-                      <Ionicons name="trash-outline" size={18} color={colors.textTertiary} />
-                    </Pressable>
-                  </View>
-                  <Pressable accessibilityRole="button" onPress={() => navigation.navigate('CreateSplit', { groupId: group.id })} style={styles.groupAction}>
-                    <Text style={styles.groupActionText}>Create split with this group</Text>
-                    <Ionicons name="arrow-forward" size={15} color={colors.accentDark} />
-                  </Pressable>
-                </View>
-              ))}
-            </View>
-          ) : (
-            <View style={styles.emptyCard}>
-              <View style={styles.emptyIcon}>
-                <Ionicons name="people-outline" size={22} color={colors.accent} />
-              </View>
-              <Text style={styles.emptyTitle}>No groups yet</Text>
-              <Text style={styles.emptyCopy}>Create a local group from friends you’ve added, then start a split with them.</Text>
-              {friends.length > 0 || FRIENDS_CONFIG.FRIENDS_ENABLED ? (
-                <Pressable accessibilityRole="button" onPress={() => friends.length ? openGroupEditor() : navigation.navigate('Friends')} style={styles.emptyAction}>
-                  <Text style={styles.emptyActionText}>{friends.length ? 'Create a group' : 'Add friends first'}</Text>
-                  <Ionicons name="arrow-forward" size={15} color={colors.accentDark} />
-                </Pressable>
-              ) : null}
-            </View>
+      <View style={styles.listArea}>
+        <Animated.ScrollView
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          scrollEventThrottle={16}
+          onScroll={onPageScroll}
+          refreshControl={(
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void loadAll('refresh')}
+              tintColor={colors.accent}
+            />
           )}
-        </View>
-
-        <View>
-          <SectionHeader
-            title="Recent splits"
-            actionLabel={FRIENDS_CONFIG.FRIENDS_ENABLED ? 'Friends →' : undefined}
-            onAction={FRIENDS_CONFIG.FRIENDS_ENABLED ? () => navigation.navigate('Friends') : undefined}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom, 20) + spacing.lg }]}
+        >
+          <SplitHeroCard
+            balances={balances}
+            loading={balancesLoading}
+            error={balancesError}
+            stale={balancesStale}
+            onRetry={() => void loadAll('initial')}
           />
-          {splits.length ? (
-            <View style={styles.list}>
-              {splits.map((split) => (
-                <SplitListItem
-                  key={split.id}
-                  split={split}
-                  friends={friends}
-                  onPress={() =>
-                    navigation.navigate('SplitDetail', { splitId: split.id })
-                  }
-                />
-              ))}
-            </View>
-          ) : (
-            <View style={styles.emptyCard}>
-              <View style={styles.emptyIcon}>
-                <Ionicons name="people-outline" size={22} color={colors.accent} />
-              </View>
-              <Text style={styles.emptyTitle}>No splits yet</Text>
-              <Text style={styles.emptyCopy}>Create a split to track shared spending and settlements.</Text>
+
+          <View style={styles.quickRow}>
+            {FRIENDS_CONFIG.FRIENDS_ENABLED ? (
               <Pressable
                 accessibilityRole="button"
-                onPress={() => navigation.navigate('CreateSplit')}
-                style={styles.emptyAction}
+                accessibilityLabel={
+                  friendCounts.incoming > 0
+                    ? `Friends, ${friendCounts.incoming} incoming request${friendCounts.incoming === 1 ? '' : 's'}`
+                    : 'Friends'
+                }
+                onPress={() => {
+                  triggerLightHaptic();
+                  navigation.navigate('Friends');
+                }}
+                style={({ pressed }) => [styles.quickItem, pressed && styles.pressed]}
               >
-                <Text style={styles.emptyActionText}>Create your first split</Text>
-                <Ionicons name="arrow-forward" size={15} color={colors.accentDark} />
+                <View style={styles.quickTile}>
+                  <Ionicons name="people-outline" size={23} color={colors.accentDark} />
+                  {friendCounts.incoming > 0 ? (
+                    <View style={styles.quickBadge}>
+                      <Text style={styles.quickBadgeText}>
+                        {friendCounts.incoming > 9 ? '9+' : friendCounts.incoming}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={styles.quickLabel} numberOfLines={1}>Friends</Text>
               </Pressable>
-            </View>
-          )}
-        </View>
-      </ScrollView>
+            ) : null}
 
-      <Modal visible={groupEditorOpen} transparent animationType="slide" onRequestClose={() => setGroupEditorOpen(false)}>
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.groupModal, { paddingBottom: Math.max(insets.bottom, spacing.lg) }]}>
-            <View style={styles.modalHandle} />
-            <Text style={styles.modalTitle}>{editingGroupId ? 'Edit group' : 'Create a group'}</Text>
-            <Text style={styles.modalSubtitle}>Groups are saved on this device. Choose friends to include.</Text>
-            <InputField label="Group name" value={groupName} onChangeText={setGroupName} placeholder="e.g. Flatmates" />
-            <Text style={styles.groupPickerLabel}>Friends</Text>
-            {friends.length ? friends.map((friend) => {
-              const selected = selectedFriendIds.includes(friend.id);
-              return (
-                <Pressable key={friend.id} accessibilityRole="checkbox" accessibilityState={{ checked: selected }} onPress={() => setSelectedFriendIds((current) => selected ? current.filter((id) => id !== friend.id) : [...current, friend.id])} style={styles.friendChoice}>
-                  <View style={[styles.friendCheck, selected && styles.friendCheckSelected]}>{selected ? <Ionicons name="checkmark" size={14} color={colors.white} /> : null}</View>
-                  <Text style={styles.friendChoiceText}>{friend.name}</Text>
-                </Pressable>
-              );
-            }) : (
-              <Pressable accessibilityRole="button" onPress={() => { setGroupEditorOpen(false); navigation.navigate('Friends'); }} style={styles.groupAction}>
-                <Text style={styles.groupActionText}>Add friends first</Text>
-                <Ionicons name="arrow-forward" size={15} color={colors.accentDark} />
-              </Pressable>
-            )}
-            {groupError ? <Text style={styles.groupError}>{groupError}</Text> : null}
-            <PrimaryButton title={savingGroup ? 'Saving…' : editingGroupId ? 'Save changes' : 'Create group'} loading={savingGroup} onPress={() => void saveGroup()} disabled={!friends.length} />
-            <Pressable accessibilityRole="button" onPress={() => setGroupEditorOpen(false)} style={styles.cancelGroup}><Text style={styles.cancelGroupText}>Cancel</Text></Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                triggerLightHaptic();
+                navigation.navigate('SplitGroups');
+              }}
+              style={({ pressed }) => [styles.quickItem, pressed && styles.pressed]}
+            >
+              <View style={styles.quickTile}>
+                <Ionicons name="albums-outline" size={23} color={colors.accentDark} />
+              </View>
+              <Text style={styles.quickLabel} numberOfLines={1}>Groups</Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                triggerLightHaptic();
+                navigation.navigate('CreateSplit');
+              }}
+              style={({ pressed }) => [styles.quickItem, pressed && styles.pressed]}
+            >
+              <View style={[styles.quickTile, styles.quickTileHighlight]}>
+                <Ionicons name="add" size={26} color={colors.accentDark} />
+              </View>
+              <Text style={styles.quickLabel} numberOfLines={1}>Add Split</Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                triggerLightHaptic();
+                setSettleSheetOpen(true);
+              }}
+              style={({ pressed }) => [styles.quickItem, pressed && styles.pressed]}
+            >
+              <View style={styles.quickTile}>
+                <Ionicons name="flash-outline" size={22} color={colors.accentDark} />
+                {unsettledPeople.length > 0 ? <View style={styles.dotIndicator} /> : null}
+              </View>
+              <Text style={styles.quickLabel} numberOfLines={1}>Settle Up</Text>
+            </Pressable>
           </View>
-        </View>
-      </Modal>
+
+          {unsettledPeople.length > 0 ? (
+            <View style={styles.balancesStripWrap}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.balancesStrip}
+              >
+                {unsettledPeople.map((person) => {
+                  const isOwed = person.netMinor > 0;
+                  return (
+                    <Pressable
+                      key={person.participantId}
+                      accessibilityRole="button"
+                      onPress={() => {
+                        if (!FRIENDS_CONFIG.FRIENDS_ENABLED) return;
+                        navigation.navigate('FriendDetail', {
+                          friendId: person.participantId,
+                          displayName: person.displayName,
+                          avatarId: friendAvatarById.get(person.participantId) ?? null,
+                        });
+                      }}
+                      style={({ pressed }) => [styles.balanceChip, pressed && styles.pressed]}
+                    >
+                      <Avatar
+                        id={person.participantId}
+                        name={person.displayName}
+                        presetId={friendAvatarById.get(person.participantId) ?? null}
+                        size={24}
+                        isGuest={person.isGuest}
+                      />
+                      <Text style={styles.balanceChipName} numberOfLines={1}>
+                        {person.displayName.split(' ')[0]}
+                      </Text>
+                      <Text style={[styles.balanceChipAmt, isOwed ? styles.owedText : styles.oweText]}>
+                        {isOwed
+                          ? `+${formatMinorToInr(person.netMinor)}`
+                          : `-${formatMinorToInr(Math.abs(person.netMinor))}`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : null}
+
+          <View style={styles.sectionHeader}>
+            <View style={styles.sectionTitleGroup}>
+              <Ionicons name="receipt-outline" size={16} color={colors.accentDark} />
+              <Text style={styles.sectionTitle}>Recent activity</Text>
+            </View>
+            {sortedExpenses.length > RECENT_LIMIT ? (
+              <Pressable accessibilityRole="button" onPress={() => setShowAllActivity((v) => !v)}>
+                <Text style={styles.viewAllText}>
+                  {showAllActivity ? 'Show recent' : 'View all →'}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {expensesLoading && expenses.length === 0 ? (
+            <SplitsListSkeleton />
+          ) : expensesError && expenses.length === 0 ? (
+            <Animated.View entering={contentIn}>
+              <EmptyState
+                icon="cloud-offline-outline"
+                title="Couldn't load activity"
+                description={expensesError}
+                ctaLabel="Try again"
+                onCtaPress={() => void loadAll('initial')}
+              />
+            </Animated.View>
+          ) : visibleExpenses.length === 0 ? (
+            <Animated.View entering={contentIn}>
+              <EmptyState
+                icon="git-compare-outline"
+                title="No splits yet"
+                description="Split a bill with friends or a group to see activity here."
+                ctaLabel="Add Split"
+                onCtaPress={() => navigation.navigate('CreateSplit')}
+              />
+            </Animated.View>
+          ) : (
+            <Animated.View entering={contentIn} layout={listShift} style={styles.groupedCard}>
+              {visibleExpenses.map((item, idx) => {
+                const impact = getUserExpenseImpact(item, currentUserId);
+                const isVoided = item.status === 'VOIDED';
+                const subtitle = isVoided
+                  ? 'Voided'
+                  : currentUserId && item.payerParticipantId === currentUserId
+                    ? 'You added an expense'
+                    : impact.tone === 'owe'
+                      ? `You owe ${item.payerName.split(' ')[0]}`
+                      : `Paid by ${item.payerName.split(' ')[0]}`;
+
+                const primaryValue = impact.tone === 'owe'
+                  ? formatMinorToInr(impact.minor)
+                  : impact.tone === 'owed'
+                    ? `+${formatMinorToInr(impact.minor)}`
+                    : formatMinorToInr(item.totalMinor);
+
+                return (
+                  <View key={item.id}>
+                    {idx > 0 ? <View style={styles.rowRule} /> : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => navigation.navigate('SplitDetail', { splitId: item.id })}
+                      style={({ pressed }) => [styles.activityRow, isVoided && styles.rowVoided, pressed && styles.pressed]}
+                    >
+                      <View style={styles.activityIcon}>
+                        <Ionicons
+                          name={budgetIconName(item.category || 'others')}
+                          size={20}
+                          color={isVoided ? colors.textTertiary : colors.accentDark}
+                        />
+                      </View>
+                      <View style={styles.activityBody}>
+                        <Text style={[styles.activityTitle, isVoided && styles.strikeText]} numberOfLines={1}>
+                          {item.title}
+                        </Text>
+                        <Text style={styles.activitySub} numberOfLines={1}>{subtitle}</Text>
+                      </View>
+                      <View style={styles.activityRight}>
+                        <Text
+                          style={[
+                            styles.activityAmount,
+                            impact.tone === 'owe' && styles.oweText,
+                            impact.tone === 'owed' && styles.owedText,
+                          ]}
+                        >
+                          {primaryValue}
+                        </Text>
+                        <Text style={styles.activityDate}>{formatSplitDay(item.expenseDate)}</Text>
+                      </View>
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </Animated.View>
+          )}
+        </Animated.ScrollView>
+
+        <Animated.View pointerEvents="none" style={[styles.scrollFade, styles.scrollFadeTop, topFadeStyle]}>
+          <LinearGradient colors={[colors.background, colors.backgroundTransparent]} style={styles.scrollFadeFill} />
+        </Animated.View>
+        <Animated.View pointerEvents="none" style={[styles.scrollFade, styles.scrollFadeBottom, bottomFadeStyle]}>
+          <LinearGradient colors={[colors.backgroundTransparent, colors.background]} style={styles.scrollFadeFill} />
+        </Animated.View>
+      </View>
+
+      <SettleUpSheet
+        visible={settleSheetOpen}
+        people={balances?.people ?? []}
+        avatarById={friendAvatarById}
+        onClose={() => setSettleSheetOpen(false)}
+        onSelectPerson={(person) => {
+          if (!FRIENDS_CONFIG.FRIENDS_ENABLED) return;
+          navigation.navigate('FriendDetail', {
+            friendId: person.participantId,
+            displayName: person.displayName,
+            avatarId: friendAvatarById.get(person.participantId) ?? null,
+          });
+        }}
+        onOpenFriends={() => navigation.navigate('Friends')}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
     backgroundColor: colors.background,
   },
   header: {
-    paddingHorizontal: layout.screenMargin,
-    paddingBottom: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.xs,
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    width: '100%',
-    maxWidth: 760,
-    alignSelf: 'center',
   },
   title: {
-    ...typography.h1,
-    color: colors.textPrimary,
+    ...typography.display,
+    color: colors.accentDark,
   },
-  subtitle: {
-    ...typography.caption,
-    color: colors.textTertiary,
-    marginTop: 2,
-  },
-  iconBtn: {
+  headerAddBtn: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 22,
+    backgroundColor: colors.accentDark,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.button,
+  },
+  listArea: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    gap: spacing.md,
+  },
+  scrollFade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: SCROLL_FADE,
+    zIndex: 2,
+  },
+  scrollFadeTop: { top: 0 },
+  scrollFadeBottom: { bottom: 0 },
+  scrollFadeFill: { flex: 1 },
+  quickRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    marginTop: spacing.xxs,
+  },
+  quickItem: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 6,
+  },
+  quickTile: {
+    width: '100%',
+    height: 60,
+    borderRadius: radius.lg,
     backgroundColor: colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 2,
     position: 'relative',
   },
-  incomingBadge: {
+  quickTileHighlight: {
+    backgroundColor: colors.toneLimeBg,
+    borderWidth: 1,
+    borderColor: colors.accentMuted,
+  },
+  quickBadge: {
     position: 'absolute',
-    top: -2,
-    right: -2,
+    top: 6,
+    right: 8,
     minWidth: 18,
     height: 18,
     paddingHorizontal: 4,
-    borderRadius: radius.full,
+    borderRadius: 9,
     backgroundColor: colors.accent,
-    borderWidth: 1.5,
-    borderColor: colors.background,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  incomingBadgeText: {
+  quickBadgeText: {
     ...typography.microTag,
-    color: colors.textInverse,
+    color: colors.white,
   },
-  scroll: {
-    paddingHorizontal: layout.screenMargin,
-    paddingBottom: 180,
-    gap: spacing.md,
-    width: '100%',
-    maxWidth: 760,
-    alignSelf: 'center',
+  dotIndicator: {
+    position: 'absolute',
+    top: 10,
+    right: 12,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: colors.accent,
   },
-  list: {
+  quickLabel: {
+    ...typography.micro,
+    fontFamily: fontFamilies.semibold,
+    color: colors.accentDark,
+    textAlign: 'center',
+  },
+  balancesStripWrap: {
+    marginHorizontal: -spacing.lg,
+  },
+  balancesStrip: {
+    paddingHorizontal: spacing.lg,
     gap: spacing.xs,
   },
-  emptyCard: { alignItems: 'center', padding: spacing.lg, gap: spacing.xs, borderRadius: radius.xl, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  emptyIcon: { width: 48, height: 48, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surprise },
-  emptyTitle: { ...typography.bodySemibold, color: colors.textPrimary },
-  emptyCopy: { ...typography.caption, color: colors.textSecondary, lineHeight: 18, textAlign: 'center', maxWidth: 280 },
-  emptyAction: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, marginTop: spacing.xs, borderRadius: radius.full, backgroundColor: colors.accentSoft },
-  emptyActionText: { ...typography.captionMedium, color: colors.accentDark },
-  groupCard: { padding: spacing.md, borderRadius: radius.xl, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: spacing.sm },
-  groupHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  groupIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.accentSoft },
-  groupCopy: { flex: 1, minWidth: 0, gap: 2 },
-  groupName: { ...typography.bodySemibold, color: colors.textPrimary },
-  groupMembers: { ...typography.caption, color: colors.textSecondary },
-  groupAction: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.sm, borderRadius: radius.md, backgroundColor: colors.accentSoft },
-  groupActionText: { ...typography.captionMedium, color: colors.accentDark },
-  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.overlay },
-  groupModal: { width: '100%', maxWidth: 760, padding: spacing.lg, alignSelf: 'center', gap: spacing.sm, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, backgroundColor: colors.background },
-  modalHandle: { width: 38, height: 4, alignSelf: 'center', borderRadius: radius.full, backgroundColor: colors.border },
-  modalTitle: { ...typography.h3, color: colors.textPrimary },
-  modalSubtitle: { ...typography.caption, color: colors.textSecondary },
-  groupPickerLabel: { ...typography.captionMedium, color: colors.textSecondary, marginTop: spacing.xs },
-  friendChoice: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  friendCheck: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center', borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  friendCheckSelected: { backgroundColor: colors.accent, borderColor: colors.accent },
-  friendChoiceText: { ...typography.bodyMedium, color: colors.textPrimary },
-  groupError: { ...typography.caption, color: colors.expense },
-  cancelGroup: { alignItems: 'center', padding: spacing.xs },
-  cancelGroupText: { ...typography.captionMedium, color: colors.textSecondary },
+  balanceChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.surface,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.surfaceInnerBorder,
+    paddingLeft: 6,
+    paddingRight: spacing.sm,
+    paddingVertical: 5,
+  },
+  balanceChipName: {
+    ...typography.micro,
+    fontFamily: fontFamilies.medium,
+    color: colors.textPrimary,
+    maxWidth: 80,
+  },
+  balanceChipAmt: {
+    ...typography.micro,
+    fontFamily: fontFamilies.bold,
+    fontVariant: ['tabular-nums'],
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: spacing.xxs,
+  },
+  sectionTitleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  sectionTitle: {
+    ...typography.h3,
+    color: colors.accentDark,
+  },
+  viewAllText: {
+    ...typography.captionMedium,
+    fontFamily: fontFamilies.semibold,
+    color: colors.accent,
+  },
+  groupedCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.xxl,
+    borderWidth: 1,
+    borderColor: colors.surfaceInnerBorder,
+    paddingHorizontal: spacing.md,
+    ...shadows.soft,
+  },
+  rowRule: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.borderLight,
+  },
+  activityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  rowVoided: {
+    opacity: 0.6,
+  },
+  activityIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: colors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activityBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  activityTitle: {
+    ...typography.rowTitle,
+    color: colors.textPrimary,
+  },
+  strikeText: {
+    textDecorationLine: 'line-through',
+    color: colors.textSecondary,
+  },
+  activitySub: {
+    ...typography.caption,
+    color: colors.textSecondary,
+  },
+  activityRight: {
+    alignItems: 'flex-end',
+    gap: 2,
+  },
+  activityAmount: {
+    ...typography.rowTitle,
+    fontFamily: fontFamilies.bold,
+    fontVariant: ['tabular-nums'],
+    color: colors.textPrimary,
+  },
+  activityDate: {
+    ...typography.micro,
+    color: colors.textSecondary,
+  },
+  owedText: { color: colors.income },
+  oweText: { color: colors.expense },
+  pressed: { opacity: 0.86 },
 });

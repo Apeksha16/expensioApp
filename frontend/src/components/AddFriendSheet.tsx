@@ -11,14 +11,16 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { FRIENDS_CONFIG } from '../config/friendsConfig';
 import { FriendsApiError } from '../services/api/friendsErrors';
 import { createDebouncedSearchController } from '../services/friendsSearch';
 import {
   formatHandle,
-  normalizeHandle,
-  sanitizeDisplayText,
+  normalizeGuestName,
+  normalizeGuestUsername,
   suggestUsernameSlug,
 } from '../services/friendsStore';
+import { validateGuestForm } from '../services/friendsValidation';
 import { fontFamilies, colors, layout, radius, shadows, spacing, typography } from '../theme';
 import type { CreateGuestInput, Friendship, SearchCandidate } from '../types/friends';
 import { MAX_GUESTS_PER_OWNER } from '../types/friends';
@@ -42,6 +44,7 @@ interface Props {
   onSendRequest: (candidate: SearchCandidate) => Promise<void>;
   onCreateGuest: (input: CreateGuestInput) => Promise<void>;
   guestCount: number;
+  guestCap?: number;
   currentUserId?: string | null;
   existingFriendships?: readonly Friendship[];
   initialTab?: 'find' | 'guest';
@@ -59,12 +62,14 @@ export function AddFriendSheet({
   onSendRequest,
   onCreateGuest,
   guestCount,
+  guestCap = MAX_GUESTS_PER_OWNER,
   currentUserId,
   existingFriendships = [],
   initialTab = 'find',
   returnFocusRef,
 }: Props) {
   const [activeTab, setActiveTab] = useState<TabMode>(initialTab);
+  const resolvedGuestCap = guestCap > 0 ? guestCap : MAX_GUESTS_PER_OWNER;
 
   // Find user state
   const [query, setQuery] = useState('');
@@ -87,8 +92,17 @@ export function AddFriendSheet({
   const [creatingGuest, setCreatingGuest] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
 
-  const guestsRemaining = Math.max(0, MAX_GUESTS_PER_OWNER - guestCount);
+  const guestsRemaining = Math.max(0, resolvedGuestCap - guestCount);
   const guestLimitReached = guestsRemaining === 0;
+
+  const guestFormValid = useMemo(
+    () => validateGuestForm({
+      name: guestName,
+      username: guestUsername,
+      avatarId: selectedAvatarId,
+    }).valid,
+    [guestName, guestUsername, selectedAvatarId],
+  );
 
   const drawerAnim = useRef(new Animated.Value(0)).current;
   const searchInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
@@ -190,7 +204,7 @@ export function AddFriendSheet({
   );
 
   const handleQueryChange = (text: string) => {
-    const capped = text.slice(0, 60);
+    const capped = text.slice(0, FRIENDS_CONFIG.SEARCH_MAX_CHARS);
     setQuery(capped);
     runSearch(capped, false);
   };
@@ -217,7 +231,7 @@ export function AddFriendSheet({
   };
 
   const handleGuestNameChange = (val: string) => {
-    const capped = val.slice(0, 60);
+    const capped = val.slice(0, FRIENDS_CONFIG.GUEST_NAME_MAX);
     setGuestName(capped);
     setNameError('');
     setGuestFormError('');
@@ -229,26 +243,19 @@ export function AddFriendSheet({
 
   const handleCreateGuest = async () => {
     if (creatingGuest || guestLimitReached) return;
-    const trimmedName = sanitizeDisplayText(guestName, 60);
-    const cleanedUsername = normalizeHandle(guestUsername);
+    const trimmedName = normalizeGuestName(guestName);
+    const cleanedUsername = normalizeGuestUsername(guestUsername);
+    const validation = validateGuestForm({
+      name: trimmedName,
+      username: cleanedUsername,
+      avatarId: selectedAvatarId,
+    });
 
-    let hasError = false;
-    if (!trimmedName) {
-      setNameError('Display name is required.');
-      hasError = true;
-    } else if (trimmedName.length < 2) {
-      setNameError('Enter at least 2 characters.');
-      hasError = true;
-    }
-    if (!cleanedUsername) {
-      setUsernameError('Username is required.');
-      hasError = true;
-    } else if (!/^[a-zA-Z0-9_.-]{2,30}$/.test(cleanedUsername)) {
-      setUsernameError('Use 2-30 letters, numbers, dots, dashes, or underscores.');
-      hasError = true;
-    }
-    if (hasError) {
+    if (!validation.valid) {
       triggerErrorHaptic();
+      if (validation.name) setNameError(validation.name);
+      if (validation.username) setUsernameError(validation.username);
+      if (validation.avatarId) setGuestFormError(validation.avatarId);
       return;
     }
 
@@ -266,10 +273,12 @@ export function AddFriendSheet({
       handleClose();
     } catch (err) {
       triggerErrorHaptic();
-      if (err instanceof FriendsApiError && err.fieldErrors) {
-        if (err.fieldErrors.name) setNameError(err.fieldErrors.name);
-        if (err.fieldErrors.username) setUsernameError(err.fieldErrors.username);
-        if (!err.fieldErrors.name && !err.fieldErrors.username) {
+      if (err instanceof FriendsApiError) {
+        if (err.fieldErrors?.name) setNameError(err.fieldErrors.name);
+        if (err.fieldErrors?.username) setUsernameError(err.fieldErrors.username);
+        if (err.fieldErrors?.avatarId || err.code === 'GUEST_LIMIT_REACHED' || err.code === 'FRIEND_LIMIT_REACHED') {
+          setGuestFormError(err.fieldErrors?.avatarId || err.message);
+        } else if (!err.fieldErrors?.name && !err.fieldErrors?.username) {
           setGuestFormError(err.message);
         }
       } else {
@@ -312,7 +321,7 @@ export function AddFriendSheet({
         <View style={styles.headerActions}>
           <GuestQuotaRing
             used={guestCount}
-            total={MAX_GUESTS_PER_OWNER}
+            total={resolvedGuestCap}
             visible={visible}
           />
           <Pressable
@@ -351,6 +360,7 @@ export function AddFriendSheet({
                 autoCapitalize="none"
                 autoCorrect={false}
                 returnKeyType="search"
+                maxLength={FRIENDS_CONFIG.SEARCH_MAX_CHARS}
                 accessibilityLabel="Search users by name or username"
                 fieldStyle={styles.searchField}
                 leftElement={<Ionicons name="search-outline" size={20} color={colors.accent} />}
@@ -412,16 +422,12 @@ export function AddFriendSheet({
               ) : !searched && !query.trim() ? (
                 <View style={styles.findHeroCard}>
                   <View style={styles.findHeroBadge}>
-                    <Ionicons name="people-outline" size={22} color={colors.surprise} />
+                    <Ionicons name="people-outline" size={22} color={colors.accentDark} />
                   </View>
                   <Text style={styles.findHeroTitle}>Find Expensio friends</Text>
                   <Text style={styles.findHeroSub}>
                     Search by full name or @username to send an instant split invite.
                   </Text>
-                  <View style={styles.findHeroHint}>
-                    <Ionicons name="at-outline" size={14} color={colors.accent} />
-                    <Text style={styles.findHeroHintText}>Try @ananya_v or Priya</Text>
-                  </View>
                 </View>
               ) : (
                 <GroupedList>
@@ -536,7 +542,7 @@ export function AddFriendSheet({
               <View style={styles.limitBanner}>
                 <Ionicons name="alert-circle-outline" size={20} color={colors.expense} />
                 <Text style={styles.limitBannerText}>
-                  5 of 5 guests used. Remove an existing guest to add a new one.
+                  {resolvedGuestCap} of {resolvedGuestCap} guests used. Remove an existing guest to add a new one.
                 </Text>
               </View>
             ) : null}
@@ -547,7 +553,7 @@ export function AddFriendSheet({
               onChangeText={handleGuestNameChange}
               placeholder="e.g. Arjun Sharma"
               autoCapitalize="words"
-              maxLength={60}
+              maxLength={FRIENDS_CONFIG.GUEST_NAME_MAX}
               editable={!guestLimitReached && !creatingGuest}
               error={nameError || undefined}
             />
@@ -557,14 +563,16 @@ export function AddFriendSheet({
               value={guestUsername}
               onChangeText={(val) => {
                 setUsernameEditedManually(true);
-                setGuestUsername(val.replace(/^@+/, '').slice(0, 30));
+                setGuestUsername(
+                  val.replace(/^@+/, '').slice(0, FRIENDS_CONFIG.GUEST_USERNAME_MAX),
+                );
                 setUsernameError('');
                 setGuestFormError('');
               }}
               placeholder="arjun_sharma"
               autoCapitalize="none"
               autoCorrect={false}
-              maxLength={30}
+              maxLength={FRIENDS_CONFIG.GUEST_USERNAME_MAX}
               editable={!guestLimitReached && !creatingGuest}
               leftElement={<Text style={styles.atPrefix}>@</Text>}
               error={usernameError || undefined}
@@ -605,7 +613,7 @@ export function AddFriendSheet({
               title="Create guest"
               variant="primary"
               loading={creatingGuest}
-              disabled={creatingGuest || guestLimitReached}
+              disabled={creatingGuest || guestLimitReached || !guestFormValid}
               onPress={() => void handleCreateGuest()}
             />
           )}
@@ -624,6 +632,8 @@ const styles = StyleSheet.create({
   },
   title: {
     ...typography.h2,
+    fontFamily: fontFamilies.extrabold,
+    letterSpacing: -0.5,
     color: colors.accentDark,
   },
   headerActions: {
@@ -637,7 +647,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.surfaceInnerBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -670,26 +680,27 @@ const styles = StyleSheet.create({
   },
   findHeroCard: {
     backgroundColor: colors.surface,
-    borderRadius: radius.xl,
+    borderRadius: radius.xxl,
     borderWidth: 1,
-    borderColor: colors.accentMuted,
-    paddingVertical: spacing.md,
+    borderColor: colors.surfaceInnerBorder,
+    paddingVertical: spacing.lg,
     paddingHorizontal: layout.cardPadding,
     alignItems: 'center',
-    gap: spacing.xxs,
+    gap: spacing.xs,
     ...shadows.soft,
   },
   findHeroBadge: {
-    width: 40,
-    height: 40,
+    width: 48,
+    height: 48,
     borderRadius: radius.md,
-    backgroundColor: colors.accentDark,
+    backgroundColor: colors.toneLimeBg,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: spacing.xxs,
   },
   findHeroTitle: {
     ...typography.rowTitle,
+    fontFamily: fontFamilies.bold,
     color: colors.accentDark,
     textAlign: 'center',
   },
@@ -698,23 +709,6 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     textAlign: 'center',
     maxWidth: 270,
-  },
-  findHeroHint: {
-    marginTop: spacing.xxs,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xxs,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xxs,
-    borderRadius: radius.full,
-    backgroundColor: colors.accentSoft,
-    borderWidth: 1,
-    borderColor: colors.accentMuted,
-  },
-  findHeroHintText: {
-    ...typography.micro,
-    color: colors.accentDark,
-    fontFamily: fontFamilies.semibold,
   },
   clearBtn: {
     width: 44,
@@ -781,10 +775,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   avatarPopoverCard: {
-    borderRadius: radius.xl,
+    borderRadius: radius.xxl,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.accentMuted,
+    borderColor: colors.surfaceInnerBorder,
     overflow: 'hidden',
     ...shadows.soft,
   },
@@ -877,7 +871,7 @@ const styles = StyleSheet.create({
   stickyFooter: {
     paddingTop: spacing.sm,
     borderTopWidth: 1,
-    borderTopColor: colors.border,
+    borderTopColor: colors.surfaceInnerBorder,
     backgroundColor: colors.background,
   },
   pressed: {

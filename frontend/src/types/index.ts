@@ -96,10 +96,22 @@ export interface Subscription {
   nextDate: string;
 }
 
+export interface OnboardingFeature {
+  /** useAnimations kind rendered as a small looping Lottie. */
+  icon: import('../components/auth/AuthLottieIcon').AuthLottieKind;
+  /** Short feature explanation. */
+  label: string;
+}
+
 export interface OnboardingSlide {
   id: string;
-  title: string;
+  /** First line — like “Sign in with”. */
+  titleLine1: string;
+  /** Accent line — lime neon like “mobile”. */
+  titleAccent: string;
   subtitle: string;
+  /** Animated feature explanations (Lottie + short text). */
+  features: OnboardingFeature[];
   visual: 'overview' | 'split' | 'budget' | 'allinone';
 }
 

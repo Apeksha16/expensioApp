@@ -117,6 +117,9 @@ class BudgetsReadServiceAndControllerTest {
         b1.setId(UUID.randomUUID());
         Budget b2 = new Budget(USER_ID, "Bills", "bills", "bills", 600_000L, "INR", BudgetSource.INCOME, 11, 2026, true, null);
         b2.setId(UUID.randomUUID());
+        Budget hidden = new Budget(UUID.fromString("22222222-2222-2222-2222-222222222222"), "Secret", "rent", "rent", 100L, "INR", BudgetSource.INCOME, 11, 2026, false, null);
+        hidden.setId(UUID.randomUUID());
+        storedBudgets.add(hidden);
         Budget b3 = new Budget(USER_ID, "Coffee", "coffee", "food", 200_000L, "INR", BudgetSource.CASH, 11, 2026, false, null);
         b3.setId(UUID.randomUUID());
         Budget b4 = new Budget(USER_ID, "Snacks", "snacks", "food", 100_000L, "INR", BudgetSource.CASH, 11, 2026, false, null);
@@ -135,26 +138,26 @@ class BudgetsReadServiceAndControllerTest {
                         .param("year", "2026")
                         .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.month").value(11))
-                .andExpect(jsonPath("$.year").value(2026))
-                .andExpect(jsonPath("$.budgets", hasSize(4)))
-                .andExpect(jsonPath("$.budgets[0].status").value("WITHIN_BUDGET"))
-                .andExpect(jsonPath("$.budgets[1].status").value("NEAR_LIMIT"))
-                .andExpect(jsonPath("$.budgets[2].status").value("EXHAUSTED"))
-                .andExpect(jsonPath("$.budgets[3].status").value("OVERSPENT"))
-                .andExpect(jsonPath("$.budgets[3].progressPercent").value(150.0))
-                .andExpect(jsonPath("$.budgets[3].visualFillPercent").value(100.0))
-                .andExpect(jsonPath("$.budgets[3].overspentMinor").value(50_000))
-                .andExpect(jsonPath("$.incomeSummary.totalAvailableMinor").value(5_000_000))
-                .andExpect(jsonPath("$.incomeSummary.allocatedMinor").value(1_600_000))
-                .andExpect(jsonPath("$.incomeSummary.unallocatedExpensesMinor").value(3_200_000))
-                .andExpect(jsonPath("$.incomeSummary.unallocatedAmountMinor").value(200_000))
-                .andExpect(jsonPath("$.cashSummary.totalAvailableMinor").value(1_000_000))
-                .andExpect(jsonPath("$.cashSummary.allocatedMinor").value(300_000))
-                .andExpect(jsonPath("$.cashSummary.unallocatedExpensesMinor").value(100_000))
-                .andExpect(jsonPath("$.cashSummary.unallocatedAmountMinor").value(600_000))
-                .andExpect(jsonPath("$.others.totalUnallocatedExpensesMinor").value(3_300_000))
-                .andExpect(jsonPath("$.combinedOverview.totalUnallocatedAmountMinor").value(800_000));
+                .andExpect(jsonPath("$.data.month").value(11))
+                .andExpect(jsonPath("$.data.year").value(2026))
+                .andExpect(jsonPath("$.data.budgets", hasSize(4)))
+                .andExpect(jsonPath("$.data.budgets[0].status").value("WITHIN_BUDGET"))
+                .andExpect(jsonPath("$.data.budgets[1].status").value("NEAR_LIMIT"))
+                .andExpect(jsonPath("$.data.budgets[2].status").value("EXHAUSTED"))
+                .andExpect(jsonPath("$.data.budgets[3].status").value("OVERSPENT"))
+                .andExpect(jsonPath("$.data.budgets[3].progressPercent").value(150.0))
+                .andExpect(jsonPath("$.data.budgets[3].visualFillPercent").value(100.0))
+                .andExpect(jsonPath("$.data.budgets[3].overspentMinor").value(50_000))
+                .andExpect(jsonPath("$.data.incomeSummary.totalAvailableMinor").value(5_000_000))
+                .andExpect(jsonPath("$.data.incomeSummary.allocatedMinor").value(1_600_000))
+                .andExpect(jsonPath("$.data.incomeSummary.unallocatedExpensesMinor").value(3_200_000))
+                .andExpect(jsonPath("$.data.incomeSummary.unallocatedAmountMinor").value(200_000))
+                .andExpect(jsonPath("$.data.cashSummary.totalAvailableMinor").value(1_000_000))
+                .andExpect(jsonPath("$.data.cashSummary.allocatedMinor").value(300_000))
+                .andExpect(jsonPath("$.data.cashSummary.unallocatedExpensesMinor").value(100_000))
+                .andExpect(jsonPath("$.data.cashSummary.unallocatedAmountMinor").value(600_000))
+                .andExpect(jsonPath("$.data.others.totalUnallocatedExpensesMinor").value(3_300_000))
+                .andExpect(jsonPath("$.data.combinedOverview.totalUnallocatedAmountMinor").value(800_000));
     }
 
     @Test
@@ -166,16 +169,18 @@ class BudgetsReadServiceAndControllerTest {
 
         mockMvc.perform(get("/api/v1/budgets/metadata"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.categories", hasSize(11)))
-                .andExpect(jsonPath("$.reservedCategories[0]").value("others"))
-                .andExpect(jsonPath("$.defaultIconId").value("others"));
+                .andExpect(jsonPath("$.data.categories", hasSize(24)))
+                .andExpect(jsonPath("$.data.reservedCategories[0]").value("others"))
+                .andExpect(jsonPath("$.data.defaultIconId").value("others"));
     }
 
     private BudgetRepository budgetRepoProxy() {
         return (BudgetRepository) Proxy.newProxyInstance(
                 BudgetRepository.class.getClassLoader(), new Class<?>[]{BudgetRepository.class},
                 (proxy, method, args) -> switch (method.getName()) {
-                    case "findByUserIdAndYearAndMonthOrderByCreatedAtAscIdAsc" -> storedBudgets;
+                    case "findByUserIdAndYearAndMonthOrderByCreatedAtAscIdAsc" -> storedBudgets.stream()
+                            .filter(budget -> budget.getUserId().equals(args[0]))
+                            .toList();
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
     }

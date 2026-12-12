@@ -104,8 +104,15 @@ public class JdbcFriendReadRepository implements FriendReadRepository {
                        g.name,
                        g.username,
                        g.avatar_id,
-                       g.created_at
+                       g.created_at,
+                       f.id AS friendship_id
                 FROM guest_profiles g
+                LEFT JOIN friendships f
+                  ON (
+                       (f.requester_id = :callerId AND f.addressee_id = g.id)
+                       OR (f.addressee_id = :callerId AND f.requester_id = g.id)
+                     )
+                 AND f.status = 'ACCEPTED'
                 WHERE g.owner_user_id = :callerId
                   AND g.retired_at IS NULL
                 ORDER BY g.created_at ASC, g.id ASC
@@ -120,7 +127,8 @@ public class JdbcFriendReadRepository implements FriendReadRepository {
                     rs.getString("username"),
                     rs.getString("avatar_id"),
                     true,
-                    createdTs != null ? createdTs.toInstant() : null
+                    createdTs != null ? createdTs.toInstant() : null,
+                    rs.getObject("friendship_id", UUID.class)
             );
         });
     }

@@ -7,6 +7,15 @@ AccessibilityInfo.isReduceMotionEnabled?.()
   })
   .catch(() => {});
 
+export function triggerLightHaptic(): void {
+  if (Platform.OS === 'web' || cachedReduceMotion) return;
+  try {
+    Vibration.vibrate(8);
+  } catch {
+    // Haptics optional on unsupported devices
+  }
+}
+
 export function triggerSuccessHaptic(): void {
   if (Platform.OS === 'web' || cachedReduceMotion) return;
   try {

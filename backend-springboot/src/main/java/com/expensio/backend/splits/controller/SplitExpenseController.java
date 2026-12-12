@@ -1,5 +1,6 @@
 package com.expensio.backend.splits.controller;
 
+import com.expensio.backend.budgets.policy.BudgetPace;
 import com.expensio.backend.security.UserPrincipal;
 import com.expensio.backend.splits.dto.*;
 import com.expensio.backend.splits.service.SplitExpenseService;
@@ -26,9 +27,10 @@ public class SplitExpenseController {
     public ResponseEntity<SplitExpenseDto> createExpense(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestHeader(value = "X-Timezone", required = false) String timeZone,
             @Valid @RequestBody CreateSplitExpenseRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(splitExpenseService.createExpense(principal.getUserId(), request, idempotencyKey));
+                .body(splitExpenseService.createExpense(principal.getUserId(), request, idempotencyKey, BudgetPace.parseZoneId(timeZone)));
     }
 
     @GetMapping

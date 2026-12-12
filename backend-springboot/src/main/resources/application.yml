@@ -91,6 +91,14 @@ app:
       default-limit: 50
       max-limit: 100
     avatar-allowlist:
+      - oliver
+      - maya
+      - leo
+      - zara
+      - finn
+      - sam
+      - chloe
+      - kai
       - avatar_1
       - avatar_2
       - avatar_3
@@ -121,6 +129,19 @@ app:
       - bills
       - rent
       - personal_care
+      - fitness
+      - pets
+      - gifts
+      - subscriptions
+      - cafe
+      - fuel
+      - kids
+      - insurance
+      - savings
+      - charity
+      - utilities
+      - phone
+      - clothing
       - others
   expenses:
     min-amount-minor: 1
@@ -141,3 +162,20 @@ app:
     mutations-per-minute: 30
     idempotency-ttl-hours: 24
     payment-request-expiry-hours: 72
+  subscriptions:
+    default-currency: INR
+    default-timezone: Asia/Kolkata
+    min-amount-minor: 100
+    max-amount-minor: 10000000000
+    mutations-per-minute: 30
+    idempotency-ttl-hours: 24
+    allow-historical-payment: false
+  emis:
+    default-currency: INR
+    default-timezone: Asia/Kolkata
+    min-amount-minor: 100
+    max-amount-minor: 1000000000
+    max-total-months: 360
+    mutations-per-minute: 30
+    idempotency-ttl-hours: 24
+    allow-advance-payment: true

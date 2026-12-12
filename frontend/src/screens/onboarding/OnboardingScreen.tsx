@@ -1,5 +1,4 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   Animated,
   FlatList,
@@ -10,15 +9,21 @@ import {
   Text,
   useWindowDimensions,
   View,
+  type LayoutChangeEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { OnboardingVisual } from '../../components/OnboardingVisual';
+import {
+  clampOnboardingHeroSize,
+  OnboardingFeatures,
+  OnboardingVisual,
+} from '../../components/OnboardingVisual';
 import { PageIndicator } from '../../components/PageIndicator';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { ScreenStatusBar } from '../../components/ScreenStatusBar';
 import { useApp } from '../../context/AppContext';
 import { onboardingSlides } from '../../data/mock';
-import { fontFamilies, colors, layout, radius, spacing, typography } from '../../theme';
+import { authColors, authSpacing, authType, fontFamilies } from '../../auth/tokens';
+import { colors, layout, radius, spacing, typography } from '../../theme';
 import type { OnboardingSlide } from '../../types';
 
 export function OnboardingScreen() {
@@ -28,13 +33,14 @@ export function OnboardingScreen() {
   const contentWidth = pageWidth - layout.screenMargin * 2;
   const { setAuthPhase } = useApp();
   const [index, setIndex] = useState(0);
+  const [carouselHeight, setCarouselHeight] = useState(0);
+  const [heroSize, setHeroSize] = useState(168);
   const listRef = useRef<FlatList<OnboardingSlide>>(null);
   const scrollX = useRef(new Animated.Value(0)).current;
   const isLast = index === onboardingSlides.length - 1;
   const isBudget = index === 2;
   const isDark = index === 0 || index === 3;
   const pageBackground = isBudget ? colors.surprise : isDark ? colors.heroBg : colors.heroCardBg;
-  const foreground = isDark ? colors.heroText : colors.accentDark;
 
   const goNext = () => {
     if (isLast) {
@@ -46,17 +52,22 @@ export function OnboardingScreen() {
     listRef.current?.scrollToIndex({ index: next, animated: true });
   };
 
-  const goBack = () => {
-    if (index === 0) return;
-    const prev = index - 1;
-    setIndex(prev);
-    listRef.current?.scrollToIndex({ index: prev, animated: true });
-  };
-
   const onScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const next = Math.round(e.nativeEvent.contentOffset.x / Math.max(contentWidth, 1));
     setIndex(Math.min(Math.max(next, 0), onboardingSlides.length - 1));
   };
+
+  const onCarouselLayout = useCallback((e: LayoutChangeEvent) => {
+    const next = Math.round(e.nativeEvent.layout.height);
+    setCarouselHeight((prev) => (prev === next ? prev : next));
+  }, []);
+
+  const onHeroLayout = useCallback((e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    // Fill leftover space; keep square and inside the measured box.
+    const next = clampOnboardingHeroSize(Math.min(width, height) - authSpacing.md);
+    setHeroSize((prev) => (prev === next ? prev : next));
+  }, []);
 
   const pageProgress = Animated.divide(scrollX, Math.max(contentWidth, 1));
 
@@ -82,24 +93,12 @@ export function OnboardingScreen() {
           tone={isDark ? 'lime' : 'forest'}
         />
         <View style={styles.topBar}>
-          {isLast ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Previous slide"
-              onPress={goBack}
-              hitSlop={10}
-              style={styles.iconBtn}
-            >
-              <Ionicons name="chevron-back" size={22} color={foreground} />
-            </Pressable>
-          ) : (
-            <View style={styles.brandLockup}>
-              <View style={styles.brandMark}>
-                <Text style={styles.brandMarkText}>e</Text>
-              </View>
-              <Text style={[styles.brandLight, !isDark && styles.brandDark]}>expensio</Text>
+          <View style={styles.brandLockup}>
+            <View style={styles.brandMark}>
+              <Text style={styles.brandMarkText}>e</Text>
             </View>
-          )}
+            <Text style={[styles.brandLight, !isDark && styles.brandDark]}>expensio</Text>
+          </View>
 
           {!isLast ? (
             <Pressable
@@ -121,6 +120,7 @@ export function OnboardingScreen() {
           horizontal
           pagingEnabled
           style={styles.carousel}
+          onLayout={onCarouselLayout}
           showsHorizontalScrollIndicator={false}
           scrollEventThrottle={16}
           onScroll={Animated.event(
@@ -137,18 +137,59 @@ export function OnboardingScreen() {
           renderItem={({ item, index: itemIndex }) => {
             const itemDark = itemIndex === 0 || itemIndex === 3;
             const itemBudget = itemIndex === 2;
+            const tone = itemDark ? 'lime' : 'forest';
+            const a11yTitle = `${item.titleLine1} ${item.titleAccent}`;
             return (
-              <View style={[styles.slide, { width: contentWidth }]}>
-                <View style={styles.illustrationArea}>
-                  <OnboardingVisual visual={item.visual} />
+              <View
+                style={[
+                  styles.slide,
+                  {
+                    width: contentWidth,
+                    height: carouselHeight > 0 ? carouselHeight : undefined,
+                  },
+                ]}
+              >
+                {/* Leftover space → large Lottie scales to fill */}
+                <View style={styles.heroArea} onLayout={onHeroLayout}>
+                  <OnboardingVisual visual={item.visual} tone={tone} size={heroSize} />
                 </View>
-                <View style={styles.copy}>
-                  <Text style={[styles.title, itemDark && styles.titleLight, itemBudget && styles.budgetTitle]}>
-                    {item.title}
-                  </Text>
-                  <Text style={[styles.subtitle, itemDark && styles.subtitleLight, itemBudget && styles.budgetSubtitle]}>
-                    {item.subtitle}
-                  </Text>
+
+                {/* Anchored just above the bottom CTA */}
+                <View style={styles.copyBlock}>
+                  <View
+                    accessible
+                    accessibilityRole="header"
+                    accessibilityLabel={`${a11yTitle}. ${item.subtitle}`}
+                    style={styles.headingBlock}
+                  >
+                    <Text
+                      maxFontSizeMultiplier={1.35}
+                      style={[styles.title, !itemDark && styles.titleOnLight]}
+                      numberOfLines={2}
+                      accessibilityElementsHidden
+                    >
+                      {item.titleLine1}
+                      {'\n'}
+                      <Text style={[styles.titleAccent, itemBudget && styles.titleAccentOnLime]}>
+                        {item.titleAccent}
+                      </Text>
+                    </Text>
+                    <Text
+                      maxFontSizeMultiplier={1.35}
+                      style={[
+                        styles.subtitle,
+                        itemDark && styles.subtitleLight,
+                        itemBudget && styles.subtitleOnLime,
+                        !itemDark && !itemBudget && styles.subtitleOnCream,
+                      ]}
+                      numberOfLines={3}
+                      accessibilityElementsHidden
+                    >
+                      {item.subtitle}
+                    </Text>
+                  </View>
+
+                  <OnboardingFeatures features={item.features} tone={tone} />
                 </View>
               </View>
             );
@@ -211,12 +252,6 @@ const styles = StyleSheet.create({
   brandDark: {
     color: colors.accentDark,
   },
-  iconBtn: {
-    width: layout.headerButtonSize,
-    height: layout.headerButtonSize,
-    alignItems: 'flex-start',
-    justifyContent: 'center',
-  },
   skipButton: {
     minWidth: layout.headerButtonSize,
     height: layout.headerButtonSize,
@@ -234,43 +269,61 @@ const styles = StyleSheet.create({
   skipBudget: {
     color: colors.accentDark,
   },
-  slide: {
-    flex: 1,
-    minHeight: 0,
-  },
   carousel: {
     flex: 1,
     minHeight: 0,
   },
-  illustrationArea: {
+  slide: {
+    minHeight: 0,
+    justifyContent: 'flex-end',
+  },
+  heroArea: {
     flex: 1,
     minHeight: 0,
     justifyContent: 'center',
+    alignItems: 'center',
   },
-  copy: {
-    marginBottom: spacing.xl,
-    gap: spacing.xs,
+  copyBlock: {
+    flexGrow: 0,
+    flexShrink: 0,
+    gap: authSpacing.md,
+    paddingTop: spacing.sm,
+    /** Extra air between feature pointers and the bottom CTA. */
+    paddingBottom: spacing.xxl,
+  },
+  headingBlock: {
+    gap: authSpacing.xs,
   },
   title: {
-    ...typography.display,
-    color: colors.accentDark,
+    ...authType.display,
+    fontSize: 32,
+    lineHeight: 36,
+    color: authColors.heroText,
   },
-  titleLight: {
-    color: colors.heroText,
+  titleOnLight: {
+    color: authColors.deepGreen,
+  },
+  titleAccent: {
+    color: authColors.lime,
+  },
+  titleAccentOnLime: {
+    color: authColors.deepGreen,
   },
   subtitle: {
-    ...typography.body,
-    color: colors.textSecondary,
-    maxWidth: 300,
+    ...authType.caption,
+    fontSize: 13,
+    lineHeight: 18,
+    maxWidth: 320,
+    color: authColors.heroTextMuted,
   },
   subtitleLight: {
-    color: colors.heroTextMuted,
+    color: authColors.heroTextMuted,
   },
-  budgetTitle: {
-    color: colors.accentDark,
+  subtitleOnCream: {
+    color: authColors.textSecondary,
   },
-  budgetSubtitle: {
-    color: colors.accentDark,
+  subtitleOnLime: {
+    color: authColors.deepGreen,
   },
   ctaDark: {
     width: '100%',

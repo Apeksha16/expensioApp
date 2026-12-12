@@ -1,317 +1,312 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { AuthHeroShell } from '../../components/AuthHeroShell';
-import { InputField } from '../../components/InputField';
-import { PrimaryButton } from '../../components/PrimaryButton';
-import { SegmentedControl } from '../../components/SegmentedControl';
+import React from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import Animated, { Easing, FadeIn, FadeOut } from 'react-native-reanimated';
+import { useLoginController, useSignupController } from '../../auth/hooks';
+import { isEmailFormatValid } from '../../auth/logic/validators';
+import { authColors, authLayout, authMotion, authSpacing, authType, fontFamilies } from '../../auth/tokens';
+import {
+  AuthHeroVisual,
+  AuthScaffold,
+  Field,
+  PasswordField,
+  PrimaryButton,
+  StrengthBar,
+  TextButton,
+} from '../../components/auth';
 import { useApp } from '../../context/AppContext';
-import { authenticateEmail } from '../../services/authApi';
-import { fontFamilies, colors, layout, radius, spacing, typography } from '../../theme';
-import { normalizeAuthError } from '../../utils/errorNormalization';
-import { getPasswordRequirementChecks, validatePasswordPolicy } from '../../utils/validation';
 
-export function EmailAuthScreen() {
+const MODE_ENTER = FadeIn.duration(authMotion.collapse + 80).easing(Easing.out(Easing.cubic));
+const MODE_EXIT = FadeOut.duration(authMotion.press + 40).easing(Easing.in(Easing.cubic));
+
+function InlineServerError({ message }: { message: string }) {
+  return (
+    <Text style={styles.inlineError} accessibilityRole="alert">
+      {message}
+    </Text>
+  );
+}
+
+function LoginView() {
   const {
-    setAuthPhase,
-    applyAuthSession,
-    beginVerification,
-    setPasswordResetEmail,
-  } = useApp();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const isSubmittingRef = useRef(false);
-
-  const isRegister = mode === 'register';
-  const passwordChecks = useMemo(() => getPasswordRequirementChecks(password), [password]);
-  const confirmMismatch = isRegister && confirmPassword.length > 0 && password !== confirmPassword;
-
-  const trimmedEmail = email.trim().toLowerCase();
-  const isEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail);
-  const isFormReady = isRegister
-    ? isEmailValid && name.trim().length >= 2 && validatePasswordPolicy(password) === null && password === confirmPassword
-    : isEmailValid && password.length > 0;
-
-  const switchMode = (nextMode: 'login' | 'register') => {
-    if (loading || nextMode === mode) return;
-    setMode(nextMode);
-    setError('');
-    setPassword('');
-    setConfirmPassword('');
-  };
-
-  const submit = async () => {
-    if (loading || isSubmittingRef.current) return;
-    if (!isEmailValid) {
-      setError('Enter a valid email address.');
-      return;
-    }
-    if (isRegister) {
-      if (name.trim().length < 2) {
-        setError('Full name must be at least 2 characters.');
-        return;
-      }
-      const passwordError = validatePasswordPolicy(password);
-      if (passwordError) {
-        setError(passwordError);
-        return;
-      }
-      if (password !== confirmPassword) {
-        setError('Passwords do not match.');
-        return;
-      }
-    } else if (!password) {
-      setError('Password is required.');
-      return;
-    }
-
-    isSubmittingRef.current = true;
-    setError('');
-    setLoading(true);
-    try {
-      const result = await authenticateEmail(trimmedEmail, password, mode, name.trim());
-      if (isRegister) {
-        await beginVerification(result, 'email', trimmedEmail);
-      } else {
-        await applyAuthSession({ ...result, verifiedChannel: 'email' });
-      }
-    } catch (requestError) {
-      setError(normalizeAuthError(requestError, isRegister ? 'signup' : 'login').message);
-    } finally {
-      setLoading(false);
-      isSubmittingRef.current = false;
-    }
-  };
-
-  const modeOptions = [
-    { key: 'login' as const, label: 'Log in' },
-    { key: 'register' as const, label: 'Sign up' },
-  ];
+    email,
+    password,
+    error,
+    fieldErrors,
+    loading,
+    emailRef,
+    passwordRef,
+    setEmail,
+    setPassword,
+    submit,
+    onEmailBlur,
+    goForgot,
+    goBack,
+    switchToRegister,
+    showServerBanner,
+  } = useLoginController();
 
   return (
-    <AuthHeroShell
-      onBack={() => setAuthPhase('login')}
-      backAccessibilityLabel="Back to auth options"
-      step={1}
-      totalSteps={isRegister ? 2 : 1}
-      icon={isRegister ? 'person-add-outline' : 'lock-closed-outline'}
-      titleLine1={isRegister ? 'Create your' : 'Welcome'}
-      titleAccent={isRegister ? 'account' : 'back'}
-      subtitle={
-        isRegister
-          ? 'Set up your email and a strong password to get started.'
-          : 'Sign in with your registered email and password.'
-      }
+    <AuthScaffold
+      onBack={goBack}
+      backA11yLabel="Back to auth options"
+      busy={loading}
+      rightAction={{
+        label: 'Sign up',
+        onPress: switchToRegister,
+        a11yLabel: 'Switch to sign up',
+      }}
+      titleLine1="Welcome"
+      titleAccent="back"
+      subtitle="Sign in with your email and password."
+      heroExtra={<AuthHeroVisual kind="lock" />}
       footer={(
-        <>
-          <PrimaryButton
-            title={isRegister ? 'Create account' : 'Log in'}
-            variant="lime"
-            surface="dark"
-            loading={loading}
-            disabled={!isFormReady || loading}
-            onPress={() => void submit()}
-            style={styles.submitButton}
-          />
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => switchMode(isRegister ? 'login' : 'register')}
-            style={styles.switchBtn}
-          >
-            <Text style={styles.switchText}>
-              {isRegister
-                ? 'Already have an account? Log in'
-                : 'New to Expensio? Create an account'}
-            </Text>
-          </Pressable>
-        </>
+        <PrimaryButton
+          title="Log in"
+          loading={loading}
+          disabled={loading}
+          onPress={() => void submit()}
+        />
       )}
     >
-      <SegmentedControl
-        options={modeOptions}
-        value={mode}
-        variant="primary"
-        onChange={switchMode}
-      />
-
       <View style={styles.form}>
-        {isRegister ? (
-          <InputField
-            label="Full name"
-            value={name}
-            onChangeText={(value) => { setName(value.slice(0, 100)); setError(''); }}
-            placeholder="e.g. Ananya Verma"
-            autoCapitalize="words"
-            autoComplete="name"
-            textContentType="name"
-            maxLength={100}
-            returnKeyType="next"
-          />
-        ) : null}
-
-        <InputField
+        <Field
+          ref={emailRef}
           label="Email address"
           value={email}
-          onChangeText={(value) => { setEmail(value.slice(0, 254)); setError(''); }}
+          onChangeText={setEmail}
           placeholder="you@example.com"
           keyboardType="email-address"
           autoCapitalize="none"
           autoCorrect={false}
           autoComplete="email"
-          textContentType={isRegister ? 'emailAddress' : 'username'}
+          textContentType="username"
           maxLength={254}
           returnKeyType="next"
+          blurOnSubmit={false}
+          error={fieldErrors.email}
+          showValidCheck={isEmailFormatValid(email) && !fieldErrors.email}
+          onBlur={onEmailBlur}
+          onSubmitEditing={() => passwordRef.current?.focus()}
         />
 
-        <View style={styles.passwordGroup}>
-          <InputField
-            label="Password"
-            value={password}
-            onChangeText={(value) => { setPassword(value.slice(0, 128)); setError(''); }}
-            placeholder={isRegister ? 'Enter a password' : 'Enter your password'}
-            secureTextEntry
-            showPasswordToggle
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete={isRegister ? 'new-password' : 'current-password'}
-            textContentType={isRegister ? 'newPassword' : 'password'}
-            maxLength={128}
-            returnKeyType={isRegister ? 'next' : 'done'}
-            onSubmitEditing={!isRegister ? () => void submit() : undefined}
-          />
+        <PasswordField
+          ref={passwordRef}
+          label="Password"
+          value={password}
+          onChangeText={setPassword}
+          placeholder="Enter your password"
+          autoComplete="current-password"
+          textContentType="password"
+          maxLength={128}
+          returnKeyType="done"
+          error={fieldErrors.password}
+          onSubmitEditing={() => void submit()}
+        />
 
-          {!isRegister ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Forgot password"
-              onPress={() => {
-                setPasswordResetEmail(trimmedEmail);
-                setAuthPhase('forgot_password');
-              }}
-              style={styles.forgotLinkWrap}
-            >
-              <Text style={styles.forgotLink}>Forgot password?</Text>
-            </Pressable>
-          ) : null}
+        <View style={styles.forgotRow}>
+          <TextButton
+            label="Forgot password?"
+            tone="onCream"
+            accessibilityLabel="Forgot password"
+            onPress={goForgot}
+            style={styles.forgotButton}
+            textStyle={styles.forgotText}
+          />
         </View>
 
-        {isRegister ? (
-          <>
-            <View style={styles.checklist} accessibilityLabel="Password requirements">
-              {passwordChecks.map((item) => (
-                <View key={item.id} style={styles.checkRow}>
-                  <Ionicons
-                    name={item.met ? 'checkmark-circle' : 'ellipse-outline'}
-                    size={15}
-                    color={item.met ? colors.income : colors.textTertiary}
-                  />
-                  <Text style={[styles.checkLabel, item.met && styles.checkLabelMet]}>
-                    {item.label}
-                  </Text>
-                </View>
-              ))}
-            </View>
+        {showServerBanner ? <InlineServerError message={error} /> : null}
+      </View>
+    </AuthScaffold>
+  );
+}
 
-            <InputField
-              label="Confirm password"
-              value={confirmPassword}
-              onChangeText={(value) => { setConfirmPassword(value.slice(0, 128)); setError(''); }}
-              placeholder="Re-enter your password"
-              secureTextEntry
-              showPasswordToggle
+function SignupView() {
+  const {
+    step,
+    name,
+    email,
+    password,
+    confirmPassword,
+    error,
+    fieldErrors,
+    loading,
+    nameRef,
+    emailRef,
+    passwordRef,
+    confirmRef,
+    setName,
+    setEmail,
+    setPassword,
+    setConfirmPassword,
+    onNameBlur,
+    onEmailBlur,
+    goNext,
+    goBackStep,
+    submit,
+    switchToLogin,
+    confirmMismatchMessage,
+    showServerBanner,
+  } = useSignupController();
+
+  return (
+    <AuthScaffold
+      onBack={goBackStep}
+      backA11yLabel={step === 2 ? 'Back to name and email' : 'Back to auth options'}
+      busy={loading}
+      rightAction={{
+        label: 'Log in',
+        onPress: switchToLogin,
+        a11yLabel: 'Switch to log in',
+      }}
+      step={step}
+      totalSteps={2}
+      titleLine1="Create your"
+      titleAccent="account"
+      subtitle={
+        step === 1
+          ? 'Start with your name and email.'
+          : 'Choose a strong password to finish.'
+      }
+      heroExtra={<AuthHeroVisual kind={step === 1 ? 'userPlus' : 'lock'} />}
+      footer={(
+        <PrimaryButton
+          title={step === 1 ? 'Continue' : 'Create account'}
+          loading={loading}
+          disabled={loading}
+          onPress={() => {
+            if (step === 1) {
+              goNext();
+              return;
+            }
+            void submit();
+          }}
+        />
+      )}
+    >
+      <View style={styles.form}>
+        {step === 1 ? (
+          <>
+            <Field
+              ref={nameRef}
+              label="Full name"
+              value={name}
+              onChangeText={setName}
+              placeholder="e.g. Ananya Verma"
+              autoCapitalize="words"
+              autoComplete="name"
+              textContentType="name"
+              maxLength={100}
+              returnKeyType="next"
+              blurOnSubmit={false}
+              error={fieldErrors.name}
+              onBlur={onNameBlur}
+              onSubmitEditing={() => emailRef.current?.focus()}
+            />
+            <Field
+              ref={emailRef}
+              label="Email address"
+              value={email}
+              onChangeText={setEmail}
+              placeholder="you@example.com"
+              keyboardType="email-address"
               autoCapitalize="none"
               autoCorrect={false}
+              autoComplete="email"
+              textContentType="emailAddress"
+              maxLength={254}
+              returnKeyType="done"
+              blurOnSubmit={false}
+              error={fieldErrors.email}
+              showValidCheck={isEmailFormatValid(email) && !fieldErrors.email}
+              onBlur={onEmailBlur}
+              onSubmitEditing={goNext}
+            />
+          </>
+        ) : (
+          <>
+            <PasswordField
+              ref={passwordRef}
+              label="Password"
+              value={password}
+              onChangeText={setPassword}
+              placeholder="Enter a password"
+              autoComplete="new-password"
+              textContentType="newPassword"
+              maxLength={128}
+              returnKeyType="next"
+              blurOnSubmit={false}
+              error={fieldErrors.password}
+              onSubmitEditing={() => confirmRef.current?.focus()}
+            />
+            <StrengthBar password={password} />
+            <PasswordField
+              ref={confirmRef}
+              label="Confirm password"
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              placeholder="Re-enter your password"
               autoComplete="new-password"
               textContentType="newPassword"
               maxLength={128}
               returnKeyType="done"
-              error={confirmMismatch ? 'Passwords do not match.' : undefined}
+              error={fieldErrors.confirm || confirmMismatchMessage}
               onSubmitEditing={() => void submit()}
             />
           </>
-        ) : null}
+        )}
 
-        {error ? (
-          <View style={styles.errorBox} accessibilityRole="alert">
-            <Ionicons name="alert-circle-outline" size={18} color={colors.expense} />
-            <Text style={styles.errorText}>{error}</Text>
-          </View>
-        ) : null}
+        {showServerBanner ? <InlineServerError message={error} /> : null}
       </View>
-    </AuthHeroShell>
+    </AuthScaffold>
+  );
+}
+
+export function EmailAuthScreen() {
+  const { emailAuthMode } = useApp();
+  const isRegister = emailAuthMode === 'register';
+
+  return (
+    <View style={styles.root}>
+      <Animated.View
+        key={isRegister ? 'register' : 'login'}
+        entering={MODE_ENTER}
+        exiting={MODE_EXIT}
+        style={styles.modePane}
+      >
+        {isRegister ? <SignupView /> : <LoginView />}
+      </Animated.View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  form: {
-    gap: spacing.md,
-  },
-  passwordGroup: {
-    gap: spacing.xxs,
-  },
-  forgotLinkWrap: {
-    alignSelf: 'flex-end',
-    minHeight: layout.headerButtonSize,
-    justifyContent: 'center',
-    paddingHorizontal: spacing.xxs,
-  },
-  forgotLink: {
-    ...typography.captionMedium,
-    color: colors.accent,
-    fontFamily: fontFamilies.bold,
-  },
-  checklist: {
-    backgroundColor: colors.surfaceMuted,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    padding: spacing.sm,
-    gap: spacing.xxs,
-  },
-  checkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  checkLabel: {
-    ...typography.caption,
-    color: colors.textSecondary,
-  },
-  checkLabelMet: {
-    color: colors.accentDark,
-    fontFamily: fontFamilies.semibold,
-  },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    backgroundColor: colors.dangerSoft,
-    borderWidth: 1,
-    borderColor: colors.dangerBorder,
-    borderRadius: radius.md,
-    padding: spacing.sm,
-  },
-  errorText: {
-    ...typography.caption,
-    color: colors.expense,
+  root: {
     flex: 1,
   },
-  submitButton: {
-    minHeight: layout.buttonHeight,
+  modePane: {
+    flex: 1,
   },
-  switchBtn: {
-    minHeight: layout.headerButtonSize,
-    alignItems: 'center',
-    justifyContent: 'center',
+  form: {
+    gap: authSpacing.sm,
+    paddingBottom: authSpacing.md,
   },
-  switchText: {
-    ...typography.bodyMedium,
-    color: colors.heroText,
-    textDecorationLine: 'underline',
+  forgotRow: {
+    alignItems: 'flex-end',
+    marginTop: -authSpacing.xxs,
+  },
+  forgotButton: {
+    alignSelf: 'flex-end',
+    minHeight: authLayout.hit - 16,
+    paddingHorizontal: authSpacing.xxs,
+  },
+  forgotText: {
+    ...authType.label,
+    color: authColors.accent,
+    fontFamily: fontFamilies.bold,
+  },
+  inlineError: {
+    ...authType.caption,
+    color: authColors.error,
+    lineHeight: 16,
   },
 });

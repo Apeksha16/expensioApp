@@ -179,6 +179,37 @@ test('F-06: AuthEntry wires Google Sign-In to authenticateGoogle, hides button w
       if (request === 'expo-status-bar') {
         return { StatusBar: () => null };
       }
+      if (request === 'expo-constants') {
+        return {
+          __esModule: true,
+          default: { expoConfig: { version: '1.0.0' }, nativeAppVersion: '1.0.0' },
+          expoConfig: { version: '1.0.0' },
+          nativeAppVersion: '1.0.0',
+        };
+      }
+      if (request === 'expo-modules-core') {
+        return { __esModule: true };
+      }
+      if (request === 'expo-linear-gradient') {
+        return {
+          __esModule: true,
+          LinearGradient: (p) => React.createElement('div', { 'data-rn': 'LinearGradient' }, p.children),
+        };
+      }
+      if (request === 'react-native-reanimated') {
+        return {
+          __esModule: true,
+          default: {
+            createAnimatedComponent: (C) => C,
+            View: (p) => React.createElement('div', p, p.children),
+          },
+          useSharedValue: (v) => ({ value: v }),
+          useAnimatedStyle: () => ({}),
+          withTiming: (v) => v,
+          withSequence: (...args) => args[0],
+          Easing: { out: (f) => f, cubic: (x) => x },
+        };
+      }
       if (request === '@expo/vector-icons/Ionicons') {
         return { __esModule: true, default: (p) => React.createElement('span', { 'data-icon': p.name }) };
       }
@@ -398,7 +429,7 @@ test('F-17: dead files removed, ScreenHeader & ScreenStatusBar unified, tokens &
 
   // Theme tokens standardized and no typography preset pairs fontWeight with fontFamily
   const { layout, typography } = loadDist('theme/index.js');
-  assert.equal(layout.screenMargin, 20);
+  assert.equal(layout.screenMargin, 24);
   assert.equal(layout.inputHeight, 56);
   assert.equal(layout.buttonHeight, 56);
   assert.equal(layout.authButtonHeight, undefined, 'authButtonHeight should be removed in favor of standardized buttonHeight (56)');

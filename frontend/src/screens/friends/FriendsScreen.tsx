@@ -115,6 +115,8 @@ export function FriendsScreen() {
     setFriendsScreenVisible,
     clearNewIncomingAlert,
     refreshFriends,
+    splitBalances,
+    refreshSplitBalances,
     searchFriendCandidates,
     sendFriendRequest,
     acceptFriendRequest,
@@ -205,10 +207,11 @@ export function FriendsScreen() {
   useFocusEffect(
     useCallback(() => {
       setFriendsScreenVisible(true);
+      void refreshSplitBalances();
       return () => {
         setFriendsScreenVisible(false);
       };
-    }, [setFriendsScreenVisible]),
+    }, [refreshSplitBalances, setFriendsScreenVisible]),
   );
 
   useEffect(() => {
@@ -290,12 +293,21 @@ export function FriendsScreen() {
   const netAmounts = useMemo(() => {
     if (!FRIENDS_CONFIG.ENABLE_SPLIT_BALANCE_CHIPS) return new Map<string, number>();
     const map = new Map<string, number>();
+    if (splitBalances) {
+      splitBalances.people.forEach((p) => {
+        const netRupees = p.netMinor / 100;
+        if (netRupees !== 0 && Number.isFinite(netRupees)) {
+          map.set(p.participantId, netRupees);
+        }
+      });
+      return map;
+    }
     acceptedFriendships.forEach((item) => {
       const net = netWithFriend(splits, item.person.id);
       if (net !== 0) map.set(item.person.id, net);
     });
     return map;
-  }, [acceptedFriendships, splits]);
+  }, [acceptedFriendships, splitBalances, splits]);
 
   const filteredAccepted = useMemo(
     () => filterFriendshipsByQuery(acceptedFriendships, filterQuery),
@@ -591,8 +603,8 @@ export function FriendsScreen() {
                 item.showQuota ? (
                   <QuotaMeter
                     used={friendCounts.guests}
-                    total={MAX_GUESTS_PER_OWNER}
-                    label={`${friendCounts.guests} of ${MAX_GUESTS_PER_OWNER}`}
+                    total={friendCounts.guestCap ?? MAX_GUESTS_PER_OWNER}
+                    label={`${friendCounts.guests} of ${friendCounts.guestCap ?? MAX_GUESTS_PER_OWNER}`}
                   />
                 ) : undefined
               }
@@ -733,8 +745,8 @@ export function FriendsScreen() {
         {showSearch ? (
           <InputField
             value={filterQuery}
-            onChangeText={(val) => setFilterQuery(val.slice(0, 60))}
-            maxLength={60}
+            onChangeText={(val) => setFilterQuery(val.slice(0, FRIENDS_CONFIG.SEARCH_MAX_CHARS))}
+            maxLength={FRIENDS_CONFIG.SEARCH_MAX_CHARS}
             placeholder="Search friends or @username"
             autoCapitalize="none"
             autoCorrect={false}
@@ -832,7 +844,7 @@ export function FriendsScreen() {
           <Ionicons
             name={searchOpen ? 'close-outline' : 'search-outline'}
             size={20}
-            color={colors.textPrimary}
+            color={colors.accentDark}
           />
         </Pressable>
       ) : null}
@@ -844,7 +856,7 @@ export function FriendsScreen() {
         onPress={() => handleOpenAdd('find')}
         style={({ pressed }) => [styles.circleBtnPrimary, pressed && styles.circleBtnPrimaryPressed]}
       >
-        <Ionicons name="add" size={22} color={colors.textInverse} />
+        <Ionicons name="add" size={22} color={colors.surprise} />
       </Pressable>
     </View>
   );
@@ -865,6 +877,7 @@ export function FriendsScreen() {
           options={segmentOptions}
           value={segment}
           onChange={handleSegmentChange}
+          variant="primary"
         />
       </View>
 
@@ -889,18 +902,21 @@ export function FriendsScreen() {
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             onScrollBeginDrag={() => interactionStore.setActiveSwipeId(null)}
+            refreshControl={(
+              <RefreshControl
+                refreshing={friendsRefreshing}
+                onRefresh={() => {
+                  interactionStore.setActiveSwipeId(null);
+                  void refreshFriends();
+                }}
+                tintColor={colors.accent}
+                colors={[colors.accent]}
+              />
+            )}
             removeClippedSubviews={Platform.OS !== 'web'}
             initialNumToRender={14}
             maxToRenderPerBatch={12}
             windowSize={7}
-            refreshControl={
-              <RefreshControl
-                refreshing={friendsRefreshing}
-                onRefresh={() => void refreshFriends()}
-                tintColor={colors.accent}
-                colors={[colors.accent]}
-              />
-            }
           />
         )}
 
@@ -917,7 +933,24 @@ export function FriendsScreen() {
         currentOwnerId={currentOwnerId}
         returnFocusRef={addButtonRef}
         onClose={() => setPersonSheetTarget(null)}
-        onViewSplits={navigateToSplits}
+        onViewSplits={() => {
+          const target = personSheetTarget;
+          const state = navigation.getState();
+          const nav = navigation as unknown as {
+            navigate: (name: string, params?: Record<string, unknown>) => void;
+          };
+          if (target && state?.routeNames?.includes('FriendDetail')) {
+            runAfterSheetDismiss(() =>
+              nav.navigate('FriendDetail', {
+                friendId: target.person.id,
+                displayName: target.person.displayName,
+                avatarId: target.person.avatarId,
+              }),
+            );
+            return;
+          }
+          navigateToSplits();
+        }}
         onEditAvatar={(target) => runAfterSheetDismiss(() => setGuestEditorTarget(target))}
         onRemove={(target) => runAfterSheetDismiss(() => void openConfirmSheet(target, 'remove'))}
       />
@@ -931,6 +964,7 @@ export function FriendsScreen() {
         onSendRequest={sendFriendRequest}
         onCreateGuest={createGuestFriend}
         guestCount={friendCounts.guests}
+        guestCap={friendCounts.guestCap ?? MAX_GUESTS_PER_OWNER}
         currentUserId={profile?.id || profile?.userId}
         existingFriendships={friendships}
       />
@@ -994,7 +1028,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.surfaceInnerBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1005,7 +1039,7 @@ const styles = StyleSheet.create({
     width: layout.headerButtonSize,
     height: layout.headerButtonSize,
     borderRadius: radius.full,
-    backgroundColor: colors.accent,
+    backgroundColor: colors.accentDark,
     alignItems: 'center',
     justifyContent: 'center',
   },

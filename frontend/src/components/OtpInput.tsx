@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   Animated,
+  Easing,
   Platform,
   Pressable,
   StyleSheet,
@@ -9,7 +10,8 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
-import { colors, layout, radius, spacing, typography } from '../theme';
+import { colors, layout, motion, radius, typography } from '../theme';
+import { triggerErrorHaptic } from '../utils/haptics';
 
 interface Props {
   value: string;
@@ -34,10 +36,16 @@ export function processOtpTextChange(
   length = 6,
 ): string {
   const cleaned = nextRawText.replace(/\D/g, '');
-  if (hasError && currentValue.length === length && cleaned.length > length) {
-    // User typed a new digit over a full errored code: start fresh with the new digit(s)
-    return cleaned.slice(length, length * 2);
+
+  if (hasError && currentValue.length === length) {
+    if (cleaned.length === 0) return '';
+    if (cleaned.length < currentValue.length) return cleaned;
+    if (cleaned.length > currentValue.length) {
+      return cleaned.slice(currentValue.length, currentValue.length + length);
+    }
+    if (cleaned !== currentValue) return cleaned.slice(0, length);
   }
+
   return cleaned.slice(0, length);
 }
 
@@ -45,6 +53,7 @@ function OtpDigitCell({
   digit,
   index,
   length,
+  isActive,
   isFilled,
   hasError,
   reduceMotion,
@@ -53,23 +62,23 @@ function OtpDigitCell({
   digit: string;
   index: number;
   length: number;
+  isActive: boolean;
   isFilled: boolean;
   hasError: boolean;
   reduceMotion: boolean;
   cellStyle?: ViewStyle;
 }) {
-  const scaleAnim = useRef(new Animated.Value(digit ? 1 : 0.4)).current;
+  const scaleAnim = useRef(new Animated.Value(digit ? 1 : 0.92)).current;
   const opacityAnim = useRef(new Animated.Value(digit ? 1 : 0)).current;
-  const fillAnim = useRef(new Animated.Value(isFilled ? 1 : 0)).current;
 
   useEffect(() => {
     if (reduceMotion) {
-      scaleAnim.setValue(digit ? 1 : 0.4);
+      scaleAnim.setValue(digit ? 1 : 0.92);
       opacityAnim.setValue(digit ? 1 : 0);
       return;
     }
     if (digit) {
-      scaleAnim.setValue(0.4);
+      scaleAnim.setValue(0.86);
       opacityAnim.setValue(0);
       Animated.parallel([
         Animated.spring(scaleAnim, {
@@ -80,33 +89,27 @@ function OtpDigitCell({
         }),
         Animated.timing(opacityAnim, {
           toValue: 1,
-          duration: 130,
+          duration: motion.fast,
           useNativeDriver: true,
         }),
       ]).start();
     } else {
-      scaleAnim.setValue(0.4);
+      scaleAnim.setValue(0.92);
       opacityAnim.setValue(0);
     }
   }, [digit, opacityAnim, reduceMotion, scaleAnim]);
 
-  useEffect(() => {
-    if (reduceMotion) {
-      fillAnim.setValue(isFilled ? 1 : 0);
-      return;
-    }
-    Animated.timing(fillAnim, {
-      toValue: isFilled ? 1 : 0,
-      duration: 150,
-      useNativeDriver: true,
-    }).start();
-  }, [fillAnim, isFilled, reduceMotion]);
-
   return (
     <View
       accessible={false}
-      accessibilityLabel={`Digit ${index + 1} of ${length}`}
-      style={[styles.slot, cellStyle]}
+      accessibilityLabel={`Digit ${index + 1} of ${length}${digit ? `, ${digit}` : ', empty'}`}
+      style={[
+        styles.box,
+        isFilled && styles.boxFilled,
+        isActive && styles.boxActive,
+        hasError && styles.boxError,
+        cellStyle,
+      ]}
     >
       {digit ? (
         <Animated.Text
@@ -121,23 +124,16 @@ function OtpDigitCell({
         >
           {digit}
         </Animated.Text>
+      ) : isActive ? (
+        <View style={styles.caret} />
       ) : null}
-      <View style={[styles.baseUnderline, hasError && styles.baseUnderlineError]} />
-      <Animated.View
-        style={[
-          styles.filledUnderline,
-          hasError && styles.filledUnderlineError,
-          { opacity: fillAnim },
-        ]}
-      />
     </View>
   );
 }
 
 /**
- * Shared 6-digit OTP input powered by a single hidden TextInput driving 6 animated slots.
- * Supports full-code paste, iOS/Android SMS OTP autofill, backspace across cells,
- * and screen-reader digit announcements ("Digit X of 6").
+ * Shared 6-digit OTP input: large cream boxes, lime focus ring, paste + SMS autofill,
+ * auto-advance, and shake on error.
  */
 export function OtpInput({
   value,
@@ -152,11 +148,10 @@ export function OtpInput({
 }: Props) {
   const localRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const inputRef = externalRef || localRef;
-  const [rowWidth, setRowWidth] = useState(0);
   const [isFocused, setIsFocused] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
-  const slideAnim = useRef(new Animated.Value(Math.min(value.length, length - 1))).current;
-  const cursorOpacity = useRef(new Animated.Value(1)).current;
+  const shakeAnim = useRef(new Animated.Value(0)).current;
+  const prevError = useRef(false);
 
   useEffect(() => {
     let mounted = true;
@@ -171,184 +166,139 @@ export function OtpInput({
   }, []);
 
   useEffect(() => {
-    const targetSlot = Math.min(value.length, length - 1);
-    if (reduceMotion) {
-      slideAnim.setValue(targetSlot);
-      return;
+    if (hasError && !prevError.current) {
+      triggerErrorHaptic();
+      if (reduceMotion) {
+        shakeAnim.setValue(0);
+      } else {
+        shakeAnim.setValue(0);
+        Animated.sequence([
+          Animated.timing(shakeAnim, { toValue: 1, duration: 40, useNativeDriver: true }),
+          Animated.timing(shakeAnim, { toValue: -1, duration: 50, useNativeDriver: true }),
+          Animated.timing(shakeAnim, { toValue: 1, duration: 50, useNativeDriver: true }),
+          Animated.timing(shakeAnim, { toValue: -0.6, duration: 40, useNativeDriver: true }),
+          Animated.timing(shakeAnim, {
+            toValue: 0,
+            duration: motion.fast,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]).start();
+      }
     }
-    Animated.spring(slideAnim, {
-      toValue: targetSlot,
-      tension: 220,
-      friction: 18,
-      useNativeDriver: true,
-    }).start();
-  }, [length, reduceMotion, slideAnim, value.length]);
+    prevError.current = hasError;
+  }, [hasError, reduceMotion, shakeAnim]);
 
-  useEffect(() => {
-    if (!isFocused || disabled || reduceMotion) {
-      cursorOpacity.setValue(isFocused && !disabled ? 1 : 0);
-      return;
-    }
-    cursorOpacity.setValue(1);
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(cursorOpacity, { toValue: 0, duration: 480, useNativeDriver: true }),
-        Animated.timing(cursorOpacity, { toValue: 1, duration: 480, useNativeDriver: true }),
-      ]),
-    );
-    animation.start();
-    return () => animation.stop();
-  }, [cursorOpacity, disabled, isFocused, reduceMotion]);
-
-  const slotGap = spacing.sm;
-  const slotWidth = rowWidth > 0 ? (rowWidth - (length - 1) * slotGap) / length : 0;
-  const step = slotWidth + slotGap;
+  const activeIndex = Math.min(value.length, length - 1);
   const activeDigitNumber = Math.min(value.length + 1, length);
 
+  const focusInput = () => {
+    if (disabled) return;
+    if (hasError && value.length === length) {
+      onChange('');
+    }
+    inputRef.current?.focus();
+  };
+
   return (
-    <Pressable
-      accessibilityLabel={`Enter ${length}-digit verification code, digit ${activeDigitNumber} of ${length}`}
-      accessibilityValue={{ text: `${value.length} of ${length} digits entered` }}
-      onPress={() => {
-        if (!disabled) inputRef.current?.focus();
+    <Animated.View
+      style={{
+        transform: [{
+          translateX: shakeAnim.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-8, 8],
+          }),
+        }],
       }}
-      onLayout={(e) => {
-        const w = e.nativeEvent.layout.width;
-        if (w > 0) setRowWidth(w);
-      }}
-      style={[styles.slotsRow, disabled && styles.slotsDisabled]}
     >
-      {Array.from({ length }, (_, index) => {
-        const digit = value[index] ?? '';
-        return (
-          <OtpDigitCell
-            key={index}
-            digit={digit}
-            index={index}
-            length={length}
-            isFilled={Boolean(digit)}
-            hasError={hasError}
-            reduceMotion={reduceMotion}
-            cellStyle={cellStyle}
-          />
-        );
-      })}
+      <Pressable
+        accessibilityLabel={`Enter ${length}-digit verification code, digit ${activeDigitNumber} of ${length}`}
+        accessibilityValue={{ text: `${value.length} of ${length} digits entered` }}
+        onPress={focusInput}
+        style={[styles.slotsRow, disabled && styles.slotsDisabled]}
+      >
+        {Array.from({ length }, (_, index) => {
+          const digit = value[index] ?? '';
+          const isActive = isFocused && !disabled && index === activeIndex && value.length < length;
+          return (
+            <OtpDigitCell
+              key={index}
+              digit={digit}
+              index={index}
+              length={length}
+              isActive={isActive}
+              isFilled={Boolean(digit)}
+              hasError={hasError}
+              reduceMotion={reduceMotion}
+              cellStyle={cellStyle}
+            />
+          );
+        })}
 
-      {rowWidth > 0 && isFocused && !disabled && value.length < length ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.glider,
-            {
-              width: slotWidth,
-              transform: [
-                {
-                  translateX: slideAnim.interpolate({
-                    inputRange: Array.from({ length }, (_, i) => i),
-                    outputRange: Array.from({ length }, (_, i) => i * step),
-                  }),
-                },
-              ],
-            },
-          ]}
-        >
-          <Animated.View style={[styles.gliderCursor, { opacity: cursorOpacity }]} />
-          <View style={styles.gliderBar} />
-        </Animated.View>
-      ) : null}
-
-      <TextInput
-        ref={inputRef}
-        autoFocus={autoFocus}
-        editable={!disabled}
-        accessibilityLabel={`Digit ${activeDigitNumber} of ${length}, verification code`}
-        accessibilityHint={`Enter or paste your ${length}-digit verification code`}
-        value={value}
-        onChangeText={(text) => {
-          const cleaned = processOtpTextChange(value, text, hasError, length);
-          onChange(cleaned);
-          if (cleaned.length === length) {
-            onComplete?.(cleaned);
-          }
-        }}
-        onFocus={() => setIsFocused(true)}
-        onBlur={() => setIsFocused(false)}
-        keyboardType="number-pad"
-        autoComplete={Platform.OS === 'android' ? 'sms-otp' : 'one-time-code'}
-        textContentType="oneTimeCode"
-        maxLength={hasError && value.length === length ? length + 1 : length}
-        caretHidden
-        style={styles.hiddenInput}
-      />
-    </Pressable>
+        <TextInput
+          ref={inputRef}
+          autoFocus={autoFocus}
+          editable={!disabled}
+          accessibilityLabel={`Digit ${activeDigitNumber} of ${length}, verification code`}
+          accessibilityHint={`Enter or paste your ${length}-digit verification code`}
+          value={value}
+          onChangeText={(text) => {
+            const cleaned = processOtpTextChange(value, text, hasError, length);
+            onChange(cleaned);
+            if (cleaned.length === length && !(hasError && value.length === length && cleaned === value)) {
+              onComplete?.(cleaned);
+            }
+          }}
+          onFocus={() => setIsFocused(true)}
+          onBlur={() => setIsFocused(false)}
+          keyboardType="number-pad"
+          autoComplete={Platform.OS === 'android' ? 'sms-otp' : 'one-time-code'}
+          textContentType="oneTimeCode"
+          maxLength={hasError && value.length === length ? length + 1 : length}
+          caretHidden
+          style={styles.hiddenInput}
+        />
+      </Pressable>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
   slotsRow: {
     position: 'relative',
+    width: '100%',
     flexDirection: 'row',
-    gap: spacing.sm,
-    height: layout.stickyBarHeight,
     alignItems: 'stretch',
+    gap: layout.otpBoxGap,
+    minHeight: layout.otpBoxHeight,
   },
   slotsDisabled: {
     opacity: 0.55,
   },
-  slot: {
-    flex: 1,
-    minWidth: 0,
-    height: layout.stickyBarHeight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  baseUnderline: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 3,
-    borderRadius: radius.xxs,
-    backgroundColor: colors.controlBorder,
-  },
-  baseUnderlineError: {
-    backgroundColor: colors.dangerBorder,
-  },
-  filledUnderline: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 3,
-    borderRadius: radius.xxs,
-    backgroundColor: colors.accentDark,
-  },
-  filledUnderlineError: {
-    backgroundColor: colors.expense,
-  },
-  glider: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    left: 0,
+  box: {
+    // Equal widths: flexBasis 0 + grow, no minWidth that overflows the cream card.
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
+    height: layout.otpBoxHeight,
+    borderRadius: radius.md,
+    borderWidth: layout.focusRingWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  gliderCursor: {
-    width: 2,
-    height: spacing.lg,
-    borderRadius: radius.xxs,
-    backgroundColor: colors.accentDark,
+  boxFilled: {
+    borderColor: colors.accentMuted,
+    backgroundColor: colors.heroCardBg,
   },
-  gliderBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 3,
-    borderRadius: radius.xxs,
-    backgroundColor: colors.accentDark,
+  boxActive: {
+    borderColor: colors.focusRingOnCream,
+    backgroundColor: colors.surface,
+  },
+  boxError: {
+    borderColor: colors.error,
+    backgroundColor: colors.dangerSoft,
   },
   digit: {
     ...typography.otpDigit,
@@ -356,7 +306,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   digitError: {
-    color: colors.expense,
+    color: colors.error,
+  },
+  caret: {
+    width: 2,
+    height: 22,
+    borderRadius: radius.xxs,
+    backgroundColor: colors.focusRingOnCream,
   },
   hiddenInput: {
     position: 'absolute',

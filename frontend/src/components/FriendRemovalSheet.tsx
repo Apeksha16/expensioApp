@@ -49,9 +49,6 @@ export function FriendRemovalSheet({
       setSubmitting(false);
       setServerBlocked(null);
       setSubmitError('');
-      if (mode === 'remove') {
-        triggerErrorHaptic();
-      }
     }
   }, [visible, friendship?.friendshipId, mode]);
 
@@ -194,6 +191,7 @@ export function FriendRemovalSheet({
               size="md"
               icon="trash-outline"
               loading={busy}
+              disabled={busy || isBlocked}
               onPress={() => void handleConfirm()}
               style={styles.flexButton}
             />

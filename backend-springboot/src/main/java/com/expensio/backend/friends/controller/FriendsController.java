@@ -1,8 +1,10 @@
 package com.expensio.backend.friends.controller;
 
+import com.expensio.backend.common.dto.ApiResponse;
 import com.expensio.backend.friends.dto.FriendSearchResponse;
 import com.expensio.backend.friends.dto.FriendsListResponse;
 import com.expensio.backend.friends.dto.FriendshipResponseDto;
+import com.expensio.backend.friends.dto.RemovalPreflightResponse;
 import com.expensio.backend.friends.dto.SendFriendRequestDto;
 import com.expensio.backend.friends.service.FriendsCommandService;
 import com.expensio.backend.friends.service.FriendsReadService;
@@ -28,26 +30,28 @@ public class FriendsController {
     }
 
     @GetMapping
-    public ResponseEntity<FriendsListResponse> listFriends(
+    public ResponseEntity<ApiResponse<FriendsListResponse>> listFriends(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", required = false) Integer limit) {
 
-        return ResponseEntity.ok(friendsReadService.listFriends(principal.getUserId(), cursor, limit));
+        FriendsListResponse body = friendsReadService.listFriends(principal.getUserId(), cursor, limit);
+        return ResponseEntity.ok(ApiResponse.ok("Friends retrieved successfully", body));
     }
 
     @GetMapping("/search")
-    public ResponseEntity<FriendSearchResponse> searchUsers(
+    public ResponseEntity<ApiResponse<FriendSearchResponse>> searchUsers(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(value = "q", required = false) String query,
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", required = false) Integer limit) {
 
-        return ResponseEntity.ok(friendsReadService.searchUsers(principal.getUserId(), query, cursor, limit));
+        FriendSearchResponse body = friendsReadService.searchUsers(principal.getUserId(), query, cursor, limit);
+        return ResponseEntity.ok(ApiResponse.ok("Friend search completed", body));
     }
 
     @PostMapping("/requests")
-    public ResponseEntity<FriendshipResponseDto> sendRequest(
+    public ResponseEntity<ApiResponse<FriendshipResponseDto>> sendRequest(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody SendFriendRequestDto request) {
 
@@ -55,23 +59,34 @@ public class FriendsController {
                 principal.getUserId(),
                 request.addresseeId()
         );
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Friend request sent", response));
     }
 
     @PostMapping("/{friendshipId}/accept")
-    public ResponseEntity<FriendshipResponseDto> acceptRequest(
+    public ResponseEntity<ApiResponse<FriendshipResponseDto>> acceptRequest(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable("friendshipId") UUID friendshipId) {
 
-        return ResponseEntity.ok(friendsCommandService.acceptRequest(principal.getUserId(), friendshipId));
+        FriendshipResponseDto response = friendsCommandService.acceptRequest(principal.getUserId(), friendshipId);
+        return ResponseEntity.ok(ApiResponse.ok("Friend request accepted", response));
+    }
+
+    @GetMapping("/{friendshipId}/removal-preflight")
+    public ResponseEntity<ApiResponse<RemovalPreflightResponse>> removalPreflight(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable("friendshipId") UUID friendshipId) {
+
+        RemovalPreflightResponse body = friendsCommandService.removalPreflight(principal.getUserId(), friendshipId);
+        return ResponseEntity.ok(ApiResponse.ok("Removal preflight completed", body));
     }
 
     @DeleteMapping("/{friendshipId}")
-    public ResponseEntity<Void> deleteFriendship(
+    public ResponseEntity<ApiResponse<Void>> deleteFriendship(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable("friendshipId") UUID friendshipId) {
 
         friendsCommandService.deleteFriendship(principal.getUserId(), friendshipId);
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok(ApiResponse.ok("Friendship removed", null));
     }
 }

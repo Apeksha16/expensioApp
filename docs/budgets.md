@@ -227,3 +227,16 @@
 - Verify month navigation and independence of previous months.
 - Verify carry forward creates the same budget next month without duplicates, handles insufficient funds safely, leaves the previous month unchanged and stops when disabled.
 - Verify a change to income or cash in Profile recalculates budgets immediately.
+
+---
+
+# Known limitations
+
+These are limits of the current budget-alert slice, not open defects.
+
+- The budget clock is fixed to Asia/Kolkata. It is not a per-user timezone.
+- Carry forward copies the same allocation into the next month. It does not add unused money from the previous month.
+- A notification is kept after its budget is deleted. Opening it marks the alert read and says the budget is no longer available.
+- Email alerts are not built. Alerts are in-app notifications only.
+- The live race test, the live schema check and the HTTP delete/restore test skip when `DB_PASSWORD` is absent. They were not run against a database in this pass.
+- `SecurityConfigTest` (9 tests) and `ExpensioBackendApplicationTests` (1 test) fail to start an application context. The test profile excludes the datasource, JPA and Flyway, so `UserRepository` and the other JPA repositories are never created. Fixing that needs a database or a stand-in for every repository, which would boot the application. They are left as context errors.

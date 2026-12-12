@@ -3,7 +3,8 @@ import { FRIENDS_CONFIG } from '../config/friendsConfig';
 export type FriendsRealtimeEventType =
   | 'request.received'
   | 'request.accepted'
-  | 'request.removed';
+  | 'request.removed'
+  | 'guest.changed';
 
 export interface FriendsRealtimeEvent {
   type: FriendsRealtimeEventType;
@@ -11,7 +12,10 @@ export interface FriendsRealtimeEvent {
 }
 
 export interface FriendsRealtimeTransport {
-  subscribe(onEvent: (event: FriendsRealtimeEvent) => void): () => void;
+  subscribe(
+    onEvent: (event: FriendsRealtimeEvent) => void,
+    onConnection?: (connected: boolean) => void,
+  ): () => void;
 }
 
 export interface FriendsSyncCallbacks {
@@ -20,22 +24,25 @@ export interface FriendsSyncCallbacks {
 
 /**
  * Pluggable synchronization layer for Friends:
- * - Default (always on): refetch on focus, AppState foreground, pull-to-refresh, mutations, auth change.
- * - While Friends screen is visible: foreground polling with exponential backoff on errors.
- * - Optional adapter (feature-flagged, off by default): SSE/WebSocket invalidation.
+ * - Refetch on focus, AppState foreground, pull-to-refresh, mutations, auth change.
+ * - While Friends screen is visible: light polling, paused only while the socket is actually open.
+ * - STOMP invalidation (feature-flagged) coalesced into a single list GET.
  */
 export class FriendsSyncController {
   private readonly onSync: FriendsSyncCallbacks['onSync'];
   private readonly realtimeTransport?: FriendsRealtimeTransport;
   private readonly baseIntervalMs: number;
   private readonly maxBackoffMs: number;
+  private readonly realtimeDebounceMs: number;
 
   private isVisible = false;
   private isAppActive = true;
   private disposed = false;
   private consecutiveErrors = 0;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private realtimeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeRealtime: (() => void) | null = null;
+  private realtimeConnected = false;
 
   constructor(
     callbacks: FriendsSyncCallbacks,
@@ -43,12 +50,14 @@ export class FriendsSyncController {
       realtimeTransport?: FriendsRealtimeTransport;
       baseIntervalMs?: number;
       maxBackoffMs?: number;
+      realtimeDebounceMs?: number;
     },
   ) {
     this.onSync = callbacks.onSync;
     this.realtimeTransport = options?.realtimeTransport;
     this.baseIntervalMs = options?.baseIntervalMs ?? FRIENDS_CONFIG.POLL_INTERVAL_MS;
     this.maxBackoffMs = options?.maxBackoffMs ?? FRIENDS_CONFIG.POLL_MAX_BACKOFF_MS;
+    this.realtimeDebounceMs = options?.realtimeDebounceMs ?? FRIENDS_CONFIG.REALTIME_DEBOUNCE_MS;
   }
 
   getCurrentPollDelayMs(): number {
@@ -66,6 +75,7 @@ export class FriendsSyncController {
       this.startRealtimeIfEnabled();
     } else {
       this.clearPollTimer();
+      this.clearRealtimeDebounce();
       this.stopRealtime();
     }
   }
@@ -83,6 +93,7 @@ export class FriendsSyncController {
       }
     } else if (!active) {
       this.clearPollTimer();
+      this.clearRealtimeDebounce();
       this.stopRealtime();
     }
   }
@@ -99,6 +110,7 @@ export class FriendsSyncController {
     this.isVisible = false;
     this.consecutiveErrors = 0;
     this.clearPollTimer();
+    this.clearRealtimeDebounce();
     this.stopRealtime();
   }
 
@@ -122,10 +134,15 @@ export class FriendsSyncController {
     if (this.disposed || !FRIENDS_CONFIG.ENABLE_POLLING || !this.isVisible || !this.isAppActive) {
       return;
     }
+    // When STOMP is live, skip polling — invalidation already drives refresh.
+    if (this.realtimeConnected) {
+      return;
+    }
 
     const delay = this.getCurrentPollDelayMs();
     this.pollTimer = setTimeout(async () => {
       if (this.disposed || !this.isVisible || !this.isAppActive) return;
+      if (this.realtimeConnected) return;
       await this.triggerSync('poll');
       this.scheduleNextPoll();
     }, delay);
@@ -138,20 +155,45 @@ export class FriendsSyncController {
     }
   }
 
+  private clearRealtimeDebounce(): void {
+    if (this.realtimeDebounceTimer) {
+      clearTimeout(this.realtimeDebounceTimer);
+      this.realtimeDebounceTimer = null;
+    }
+  }
+
   private startRealtimeIfEnabled(): void {
     if (!FRIENDS_CONFIG.ENABLE_REALTIME || !this.realtimeTransport || this.unsubscribeRealtime) {
       return;
     }
-    this.unsubscribeRealtime = this.realtimeTransport.subscribe(() => {
-      // Invalidate/refetch rather than patching state by hand (§4)
-      void this.triggerSync('realtime');
-    });
+    this.unsubscribeRealtime = this.realtimeTransport.subscribe(
+      () => {
+        this.clearRealtimeDebounce();
+        this.realtimeDebounceTimer = setTimeout(() => {
+          this.realtimeDebounceTimer = null;
+          void this.triggerSync('realtime');
+        }, this.realtimeDebounceMs);
+      },
+      (connected) => {
+        this.realtimeConnected = connected;
+        if (!this.isVisible || !this.isAppActive) return;
+        if (connected) {
+          this.clearPollTimer();
+          return;
+        }
+        this.scheduleNextPoll();
+      },
+    );
   }
 
   private stopRealtime(): void {
     if (this.unsubscribeRealtime) {
       this.unsubscribeRealtime();
       this.unsubscribeRealtime = null;
+    }
+    this.realtimeConnected = false;
+    if (this.isVisible && this.isAppActive) {
+      this.scheduleNextPoll();
     }
   }
 }

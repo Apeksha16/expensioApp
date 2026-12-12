@@ -1,5 +1,6 @@
 package com.expensio.backend.splits.service;
 
+import com.expensio.backend.budgets.policy.BudgetPace;
 import com.expensio.backend.friends.config.FriendsRateLimiter;
 import com.expensio.backend.splits.config.SplitsProperties;
 import com.expensio.backend.splits.domain.*;
@@ -17,6 +18,7 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 
@@ -83,6 +85,11 @@ public class SplitExpenseService {
 
     @Transactional
     public SplitExpenseDto createExpense(UUID userId, CreateSplitExpenseRequest request, String idempotencyKey) {
+        return createExpense(userId, request, idempotencyKey, BudgetPace.USER_ZONE);
+    }
+
+    @Transactional
+    public SplitExpenseDto createExpense(UUID userId, CreateSplitExpenseRequest request, String idempotencyKey, ZoneId userZone) {
         rateLimiter.checkAndConsume("split_mutation", userId.toString(), properties.getMutationsPerMinute(), 60);
 
         String trimmedTitle = request.title().trim();
@@ -90,7 +97,7 @@ public class SplitExpenseService {
             throw new SplitApiException(SplitErrorCode.VALIDATION_ERROR, "title is required");
         }
         long totalMinor = validateTotal(request.totalMinor());
-        LocalDate expenseDate = request.expenseDate() != null ? request.expenseDate() : LocalDate.now(clock);
+        LocalDate expenseDate = request.expenseDate() != null ? request.expenseDate() : BudgetPace.today(clock, userZone);
 
         if (request.groupId() != null) {
             groupRepository.findById(request.groupId())

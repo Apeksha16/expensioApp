@@ -310,6 +310,113 @@ class ExpensesCreateAndSplitTest {
         users.put(id, u);
     }
 
+    @Test
+    @DisplayName("POST /v1/expenses on a previous month opens recurring budget with same amount and rejects non-recurring")
+    void createExpensePreviousMonth_AutoOpensRecurringBudget() throws Exception {
+        UUID recurringId = UUID.randomUUID();
+        Budget recurringShopping = new Budget(USER_A, "Shopping", "shopping", "shopping", 420_000L, "INR",
+                BudgetSource.INCOME, 11, 2026, true, null);
+        recurringShopping.setId(recurringId);
+        budgets.add(recurringShopping);
+
+        // Non-recurring Food budget in Nov must NOT auto-open in Oct
+        mockMvc.perform(post("/v1/expenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Past Meal",
+                                  "amountMinor": 12000,
+                                  "paymentMode": "DEBIT_CARD",
+                                  "categoryId": "food",
+                                  "expenseDate": "2026-10-15"
+                                }
+                                """))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("INVALID_CATEGORY"));
+
+        // Recurring Shopping in Nov auto-opens Shopping in Oct with same 420_000L amount
+        mockMvc.perform(post("/v1/expenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Past Shoes",
+                                  "amountMinor": 50000,
+                                  "paymentMode": "DEBIT_CARD",
+                                  "categoryId": "shopping",
+                                  "expenseDate": "2026-10-15"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.categoryId").value("shopping"))
+                .andExpect(jsonPath("$.categoryName").value("Shopping"));
+
+        Budget openedOct = budgets.stream()
+                .filter(b -> b.getYear() == 2026 && b.getMonth() == 10 && "shopping".equals(b.getCategoryId()))
+                .findFirst()
+                .orElse(null);
+        assertThat(openedOct).isNotNull();
+        assertThat(openedOct.getAmountMinor()).isEqualTo(420_000L);
+        assertThat(openedOct.isCarryForward()).isTrue();
+        assertThat(openedOct.getOriginalBudgetId()).isEqualTo(recurringId);
+        assertThat(openedOct.getSource()).isEqualTo(BudgetSource.INCOME);
+    }
+
+    @Test
+    @DisplayName("POST /v1/expenses honors X-Timezone when client calendar day is ahead of UTC")
+    void createExpense_HonorsClientTimezoneHeader() throws Exception {
+        // 2026-11-20T19:00:00Z is Nov 20 in UTC, but already Nov 21 00:30 in Asia/Kolkata.
+        Clock lateUtcClock = Clock.fixed(Instant.parse("2026-11-20T19:00:00Z"), ZoneOffset.UTC);
+        ExpensesProperties expensesProperties = new ExpensesProperties();
+        BudgetsProperties budgetsProperties = new BudgetsProperties();
+        ExpenseReadService readService = new ExpenseReadService(
+                expenseRepoProxy(), participantRepoProxy(), budgetRepoProxy(), userRepoProxy(),
+                expensesProperties, budgetsProperties, lateUtcClock);
+        ExpenseCommandService commandService = new ExpenseCommandService(
+                expenseRepoProxy(), participantRepoProxy(), idempotencyRepoProxy(), auditRepoProxy(),
+                outboxRepoProxy(), budgetRepoProxy(), friendshipRepoProxy(), readService,
+                expensesProperties, new FriendsRateLimiter(), lateUtcClock);
+
+        MockMvc tzMvc = MockMvcBuilders.standaloneSetup(new ExpenseController(readService, commandService))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .setCustomArgumentResolvers(new HandlerMethodArgumentResolver() {
+                    @Override
+                    public boolean supportsParameter(MethodParameter parameter) {
+                        return parameter.hasParameterAnnotation(AuthenticationPrincipal.class);
+                    }
+
+                    @Override
+                    public Object resolveArgument(MethodParameter parameter, ModelAndViewContainer mavContainer,
+                                                  NativeWebRequest webRequest, WebDataBinderFactory binderFactory) {
+                        return new UserPrincipal(USER_A, "alice@example.com");
+                    }
+                })
+                .build();
+
+        String payload = """
+                {
+                  "name": "Midnight Tea",
+                  "amountMinor": 1500,
+                  "paymentMode": "CASH",
+                  "categoryId": "others",
+                  "expenseDate": "2026-11-21"
+                }
+                """;
+
+        tzMvc.perform(post("/v1/expenses")
+                        .header("X-Timezone", "UTC")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("FUTURE_DATE_NOT_ALLOWED"));
+
+        tzMvc.perform(post("/v1/expenses")
+                        .header("X-Timezone", "Asia/Kolkata")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.expenseDate").value("2026-11-21"));
+    }
+
     private ExpenseRepository expenseRepoProxy() {
         return (ExpenseRepository) Proxy.newProxyInstance(
                 ExpenseRepository.class.getClassLoader(),
@@ -412,6 +519,23 @@ class ExpensesCreateAndSplitTest {
                         return budgets.stream()
                                 .filter(b -> b.getUserId().equals(uid) && b.getYear() == year && b.getMonth() == month)
                                 .toList();
+                    }
+                    if ("findByUserIdAndCarryForwardTrueOrderByYearDescMonthDescCreatedAtAscIdAsc".equals(method.getName())) {
+                        UUID uid = (UUID) args[0];
+                        return budgets.stream()
+                                .filter(b -> b.getUserId().equals(uid) && b.isCarryForward())
+                                .sorted(Comparator.comparingInt(Budget::getYear).reversed()
+                                        .thenComparing(Comparator.comparingInt(Budget::getMonth).reversed()))
+                                .toList();
+                    }
+                    if ("saveAndFlush".equals(method.getName()) || "save".equals(method.getName())) {
+                        Budget budget = (Budget) args[0];
+                        if (budget.getId() == null) {
+                            budget.setId(UUID.randomUUID());
+                        }
+                        budgets.removeIf(b -> b.getId().equals(budget.getId()));
+                        budgets.add(budget);
+                        return budget;
                     }
                     throw new UnsupportedOperationException("Unimplemented BudgetRepository method: " + method.getName());
                 });
